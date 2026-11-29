@@ -86,3 +86,13 @@ node toolg/compileBySea.mjs
 ```
 path/to/wb.exe path/to/setting.json
 ```
+
+## Breaking changes
+
+### Path handling, links and overlapping folders (from `wsemi` 1.9.85)
+Applies to the release after 1.0.83.
+
+- **UNC targets**: after each backup, the backups older than `dayLimit` are removed from the parent folder of the day folder. **Before**: when the target was a UNC path (`\\server\share\...`), that parent folder was resolved to a wrong local path, so the cleanup failed (only recorded in the result) and nothing was removed. **After**: the parent folder stays on the same share, and the old backups on the share **are deleted**. Check `dayLimit` before upgrading a deployment that backs up to a UNC path.
+- **Links**: copying a folder whose source contains a symbolic link or a junction, or whose target path goes through one, now fails for that item (the items after it are not run). A target file that is a hard link is replaced by a new file instead of being written through the link.
+- **Overlapping folders**: copying a folder onto itself, into its own subfolder, or from its own subfolder is now rejected.
+- **Executable**: `bin/wb.exe` embeds the version of `wsemi` it was built with. Rebuild it to get these changes.
