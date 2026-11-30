@@ -1,11 +1,11 @@
 {
   "name": "w-backup",
-  "version": "1.0.88",
+  "version": "1.0.89",
   "main": "dist/w-backup.umd.js",
   "dependencies": {
     "json5": "^2.2.3",
-    "w-zip": "^1.0.92",
-    "wsemi": "^1.9.89"
+    "w-zip": "^1.0.93",
+    "wsemi": "^1.9.90"
   },
   "devDependencies": {
     "postject": "^1.0.0-alpha.6",
