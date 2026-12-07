@@ -8,8 +8,24 @@ A backup tool for files and folders.
 [![npm download](https://img.shields.io/npm/dm/w-backup.svg)](https://npmjs.org/package/w-backup) 
 [![jsdelivr download](https://img.shields.io/jsdelivr/npm/hm/w-backup.svg)](https://www.jsdelivr.com/package/npm/w-backup)
 
-## Documentation
-To view documentation or get support, visit [docs](https://yuda-lyu.github.io/w-backup/WBackup.html).
+## 定位
+依設定檔以7z壓縮或複製備份檔案資料夾,並清理過期備份
+
+## 何時用 / 不適用
+- 適用:把檔案或資料夾壓縮(需安裝7-Zip)或複製到備份位置,路徑可帶當日或前一日日期
+- 適用:清理指定資料夾第一層中,檔名日期(如`20240101.zip`)超過保留天數之備份檔
+- 適用:以JSON5設定檔描述多個備份步驟,供作業系統排程呼叫
+- 不適用:只需壓縮或解壓縮,請用`w-zip`
+- 不適用:本套件不含排程器;批次執行任意外部程式請用`w-batch`
+
+## API 一覽
+<!-- wpt:api:start files=WBackup.mjs -->
+
+| 名稱 | 參數 | 說明 |
+| --- | --- | --- |
+| WBackup | inp | 檔案或資料夾備份 |
+
+<!-- wpt:api:end -->
 
 ## Installation
 
@@ -69,6 +85,26 @@ wb(fpSetting)
 // ]
 ```
 
+## 用法
+
+壓縮與解壓縮之步驟需7-Zip,預設路徑為`C:\Program Files\7-Zip\7z.exe`,可用`{ settings: { path7zexe: '...' } }`改指定.
+
+```alias
+import fs from 'fs'
+import WBackup from 'w-backup'
+
+//示範用之來源資料夾
+fs.mkdirSync('./demo-src', { recursive: true })
+fs.writeFileSync('./demo-src/a.txt', 'abc')
+
+//輸入為設定陣列(亦可給JSON5設定檔之路徑字串); {today}代換為當日日期(YYYYMMDD)
+let msg = await WBackup([
+    { func: 'zipFolder', src: './demo-src', tar: './demo-backup/{today}.zip' },
+    { func: 'keepFiles', src: './demo-backup', dayLimit: 30 }, //刪除檔名日期超過30天者
+])
+console.log(msg)
+```
+
 ## Build an executable file:
 You can use `./src/compile.js` and the built-in [single executable applications (SEA)](https://nodejs.org/api/single-executable-applications.html) of Node.js to compile `w-backup` into an executable file. Run `npm i` in the repository first, which installs `postject` (devDependency) to inject the SEA blob.
 
@@ -96,3 +132,6 @@ Applies to the release after 1.0.83.
 - **Links**: copying a folder whose source contains a symbolic link or a junction, or whose target path goes through one, now fails for that item (the items after it are not run). A target file that is a hard link is replaced by a new file instead of being written through the link.
 - **Overlapping folders**: copying a folder onto itself, into its own subfolder, or from its own subfolder is now rejected.
 - **Executable**: `bin/wb.exe` embeds the version of `wsemi` it was built with. Rebuild it to get these changes.
+
+## Documentation
+To view documentation or get support, visit [docs](https://yuda-lyu.github.io/w-backup/WBackup.html).
