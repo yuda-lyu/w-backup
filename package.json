@@ -1,16 +1,16 @@
 {
   "name": "w-backup",
-  "version": "1.0.99",
+  "version": "1.0.100",
   "description": "依設定檔以7z壓縮或複製備份檔案資料夾,並清理過期備份",
   "main": "dist/w-backup.umd.js",
   "dependencies": {
     "json5": "^2.2.3",
-    "w-zip": "^1.0.104",
-    "wsemi": "^1.9.107"
+    "w-zip": "^1.0.106",
+    "wsemi": "^1.9.108"
   },
   "devDependencies": {
     "postject": "^1.0.0-alpha.6",
-    "w-package-tools": "^1.1.37"
+    "w-package-tools": "^1.1.39"
   },
   "scripts": {
     "test": "mocha --parallel \"test/*.test.mjs\" --timeout 180000",
