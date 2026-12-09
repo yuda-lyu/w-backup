@@ -29,7 +29,7 @@
 <nav >
     
     
-    <h2><a href="index.html">Home</a></h2><h3>Classes</h3><ul><li><a href="WBackup.html">WBackup</a></li></ul>
+    <h2><a href="index.html">Home</a></h2><h3>Classes</h3><ul><li><a href="WBackup.html">WBackup</a></li></ul><h3>Global</h3><ul><li><a href="global.html#keepFiles">keepFiles</a></li></ul>
     
 </nav>
 
@@ -53,13 +53,13 @@ import get from 'lodash-es/get.js'
 import split from 'lodash-es/split.js'
 import join from 'lodash-es/join.js'
 import genPm from 'wsemi/src/genPm.mjs'
-import cint from 'wsemi/src/cint.mjs'
 import cstr from 'wsemi/src/cstr.mjs'
 import isearr from 'wsemi/src/isearr.mjs'
 import isstr from 'wsemi/src/isstr.mjs'
 import isestr from 'wsemi/src/isestr.mjs'
 import isbol from 'wsemi/src/isbol.mjs'
-import isint from 'wsemi/src/isint.mjs'
+import iseint from 'wsemi/src/iseint.mjs'
+import getErrorMessage from 'wsemi/src/getErrorMessage.mjs'
 import pmSeries from 'wsemi/src/pmSeries.mjs'
 import fsIsFile from 'wsemi/src/fsIsFile.mjs'
 import fsIsFolder from 'wsemi/src/fsIsFolder.mjs'
@@ -73,11 +73,6 @@ import fsCopyFolder from 'wsemi/src/fsCopyFolder.mjs'
 // import mZip from 'w-zip/src/mZip.mjs'
 import m7z from 'w-zip/src/m7z.mjs'
 import keepFiles from './keepFiles.mjs'
-
-
-let logFd = '' //若由排程呼叫且不給logFd絕對路徑時, 預設是位於C:\Windows\system32
-let logWhenSuccess = false
-let logWhenError = true
 
 
 function rep(c) {
@@ -234,10 +229,10 @@ async function unzip(v) {
     let tar = get(v, 'tar', null)
 
     //check
-    if (!src) {
+    if (!isestr(src)) {
         return Promise.reject('invalid src')
     }
-    if (!tar) {
+    if (!isestr(tar)) {
         return Promise.reject('invalid tar')
     }
 
@@ -267,10 +262,10 @@ async function copyFile(v) {
     let tar = get(v, 'tar', null)
 
     //check
-    if (!src) {
+    if (!isestr(src)) {
         return Promise.reject('invalid src')
     }
-    if (!tar) {
+    if (!isestr(tar)) {
         return Promise.reject('invalid tar')
     }
 
@@ -302,10 +297,10 @@ async function zipFile(v) {
     let tar = get(v, 'tar', null)
 
     //check
-    if (!src) {
+    if (!isestr(src)) {
         return Promise.reject('invalid src')
     }
-    if (!tar) {
+    if (!isestr(tar)) {
         return Promise.reject('invalid tar')
     }
 
@@ -318,15 +313,9 @@ async function zipFile(v) {
         return Promise.reject('src is not file: ' + src)
     }
 
-    //level
+    //level, 0~9之整數(0為僅儲存), 其餘取預設1
     let level = get(v, 'level', 1)
-    if (!isint(level)) {
-        level = 1
-    }
-    level = cint(level)
-    if (level &lt; 0 || level > 9) {
-        level = 1
-    }
+    level = iseint(level, { min: 0, max: 9 }) ? Number(level) : 1
 
     //pw
     let pw = get(v, 'pw', '')
@@ -357,10 +346,10 @@ async function copyFolder(v) {
     let tar = get(v, 'tar', null)
 
     //check
-    if (!src) {
+    if (!isestr(src)) {
         return Promise.reject('invalid src')
     }
-    if (!tar) {
+    if (!isestr(tar)) {
         return Promise.reject('invalid tar')
     }
 
@@ -392,10 +381,10 @@ async function zipFolder(v) {
     let tar = get(v, 'tar', null)
 
     //check
-    if (!src) {
+    if (!isestr(src)) {
         return Promise.reject('invalid src')
     }
-    if (!tar) {
+    if (!isestr(tar)) {
         return Promise.reject('invalid tar')
     }
 
@@ -408,15 +397,9 @@ async function zipFolder(v) {
         return Promise.reject('src is not folder: ' + src)
     }
 
-    //level
+    //level, 0~9之整數(0為僅儲存), 其餘取預設1
     let level = get(v, 'level', 1)
-    if (!isint(level)) {
-        level = 1
-    }
-    level = cint(level)
-    if (level &lt; 0 || level > 9) {
-        level = 1
-    }
+    level = iseint(level, { min: 0, max: 9 }) ? Number(level) : 1
 
     //pw
     let pw = get(v, 'pw', '')
@@ -561,14 +544,14 @@ async function readSetting(fpSetting) {
  *
  * //fsCreateFolder
  * w.fsCreateFolder(fpKeep)
- * fs.writeFileSync(fpKeep + '/20200101.zip', 'a1', 'utf8')
- * fs.writeFileSync(fpKeep + '/20200115.zip', 'a2', 'utf8')
- * fs.writeFileSync(fpKeep + '/20200201.zip', 'b1', 'utf8')
- * fs.writeFileSync(fpKeep + '/20200215.zip', 'b2', 'utf8')
- * fs.writeFileSync(fpKeep + '/20200301.zip', 'c1', 'utf8')
- * fs.writeFileSync(fpKeep + '/20200315.zip', 'c2', 'utf8')
- * fs.writeFileSync(fpKeep + '/20200401.zip', 'd1', 'utf8')
- * fs.writeFileSync(fpKeep + '/20200415.zip', 'd2', 'utf8')
+ * fs.writeFileSync(fpKeep + '/2020-01-01.zip', 'a1', 'utf8')
+ * fs.writeFileSync(fpKeep + '/2020-01-15.zip', 'a2', 'utf8')
+ * fs.writeFileSync(fpKeep + '/2020-02-01.zip', 'b1', 'utf8')
+ * fs.writeFileSync(fpKeep + '/2020-02-15.zip', 'b2', 'utf8')
+ * fs.writeFileSync(fpKeep + '/2020-03-01.zip', 'c1', 'utf8')
+ * fs.writeFileSync(fpKeep + '/2020-03-15.zip', 'c2', 'utf8')
+ * fs.writeFileSync(fpKeep + '/2020-04-01.zip', 'd1', 'utf8')
+ * fs.writeFileSync(fpKeep + '/2020-04-15.zip', 'd2', 'utf8')
  *
  * //use setting.json
  * wb(fpSetting)
@@ -591,6 +574,11 @@ async function readSetting(fpSetting) {
  * // ]
  */
 async function WBackup(inp) {
+
+    //日誌設定只作用於本次呼叫
+    let logFd = '' //若由排程呼叫且不給logFd絕對路徑時, 預設是位於C:\Windows\system32
+    let logWhenSuccess = false
+    let logWhenError = true
 
     async function core(inp) {
         let s
@@ -687,30 +675,41 @@ async function WBackup(inp) {
         return msg
     }
 
+    //logMsg, 寫日誌失敗只通報, 不拋錯: 不得影響主流程之resolve與reject
     function logMsg(type, msg) {
         if (logFd !== '') {
+            try {
 
-            //logFd
-            if (strright(logFd, 1) !== path.sep) {
-                logFd += path.sep
+                //logFd
+                if (strright(logFd, 1) !== path.sep) {
+                    logFd += path.sep
+                }
+
+                //fsCreateFolder, 已是資料夾(含指向資料夾之連結)即視為成功
+                let r = fsCreateFolder(logFd, { followLink: true })
+                if (r.error) {
+                    throw r.error
+                }
+
+                //fn
+                let fn = `${type}-${now2strp()}.log`
+                fn = logFd + fn
+
+                //msg
+                msg = o2j(msg, true)
+
+                //write
+                fs.writeFileSync(fn, msg, 'utf8')
+                console.log(`output ${type} to: ${path.resolve(fn)}`)
+
             }
-
-            //check
-            if (!fsIsFolder(logFd)) {
-                fsCreateFolder(logFd)
+            catch (err) {
+                //通報本身亦可能拋錯(宿主替換console.log), 吞掉以免主流程懸置
+                try {
+                    console.log(`output ${type} failed: ${getErrorMessage(err)}`)
+                }
+                catch (errLog) {}
             }
-
-            //fn
-            let fn = `${type}-${now2strp()}.log`
-            fn = logFd + fn
-            console.log(`output ${type} to: ${path.resolve(fn)}`)
-
-            //msg
-            msg = o2j(msg, true)
-
-            //write
-            fs.writeFileSync(fn, msg, 'utf8')
-
         }
     }
 
@@ -753,7 +752,7 @@ export default WBackup
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Wed Dec 09 2026 05:33:46 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Wed Dec 09 2026 10:17:49 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>
