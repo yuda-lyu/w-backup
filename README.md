@@ -50,14 +50,14 @@ w.fsDeleteFolder(fpBackup)
 
 //fsCreateFolder
 w.fsCreateFolder(fpKeep)
-fs.writeFileSync(fpKeep + '/20200101.zip', 'a1', 'utf8')
-fs.writeFileSync(fpKeep + '/20200115.zip', 'a2', 'utf8')
-fs.writeFileSync(fpKeep + '/20200201.zip', 'b1', 'utf8')
-fs.writeFileSync(fpKeep + '/20200215.zip', 'b2', 'utf8')
-fs.writeFileSync(fpKeep + '/20200301.zip', 'c1', 'utf8')
-fs.writeFileSync(fpKeep + '/20200315.zip', 'c2', 'utf8')
-fs.writeFileSync(fpKeep + '/20200401.zip', 'd1', 'utf8')
-fs.writeFileSync(fpKeep + '/20200415.zip', 'd2', 'utf8')
+fs.writeFileSync(fpKeep + '/2020-01-01.zip', 'a1', 'utf8')
+fs.writeFileSync(fpKeep + '/2020-01-15.zip', 'a2', 'utf8')
+fs.writeFileSync(fpKeep + '/2020-02-01.zip', 'b1', 'utf8')
+fs.writeFileSync(fpKeep + '/2020-02-15.zip', 'b2', 'utf8')
+fs.writeFileSync(fpKeep + '/2020-03-01.zip', 'c1', 'utf8')
+fs.writeFileSync(fpKeep + '/2020-03-15.zip', 'c2', 'utf8')
+fs.writeFileSync(fpKeep + '/2020-04-01.zip', 'd1', 'utf8')
+fs.writeFileSync(fpKeep + '/2020-04-15.zip', 'd2', 'utf8')
 
 //use setting.json
 wb(fpSetting)
@@ -105,6 +105,21 @@ let msg = await WBackup([
 console.log(msg)
 ```
 
+### 清理規則(`keepFiles`)
+
+`{ func: 'keepFiles', src, dayLimit, format }`只處理`src`第一層之檔案,子資料夾不處理.
+
+- **只刪除**同時符合下列三項之檔案:檔名(去除最後一段副檔名)與`format`完全相符,日期為有效之曆日,距今超過`dayLimit`天.恰為第`dayLimit`天者保留.
+- 副檔名不限(含無副檔名),只去除最後一段:`20200101.tar.gz`不符`YYYYMMDD`;`format`含`.`(如`YYYY.MM.DD`)而檔名無副檔名時,末段會被當成副檔名,該檔不符而保留.
+- `format`預設`YYYYMMDD`,支援之token為`YYYY`,`YY`(視為20YY),`MM`,`DD`,年月日須各出現一次,其餘字元只可為分隔字元(不可含英文字母(含全形),數字(含各種數字字元),`[`,`]`,`/`,`\`),例如`YYYY-MM-DD`,`DD.MM.YYYY`,`YYMMDD`.不支援之`format`會回報`invalid format: ...`,不刪任何檔案.
+- 不符`format`或日期無效(如`20240231`)之檔案不刪除,並列於錯誤訊息`invalid fnt[檔名]`,該步驟因此失敗,其後之步驟不執行.未來日期之檔案保留,不視為錯誤.
+- 檔名樣式須與`format`一致:例如以`{todayYYYY-MM-DD}`命名備份者,`format`須給`YYYY-MM-DD`.
+
+### 其他參數
+
+- `level`(`zipFile`,`zipFolder`):0至9之整數,0為僅儲存不壓縮,預設1;其餘值取預設.
+- `settings`之`logFd`,`logWhenSuccess`,`logWhenError`只作用於本次呼叫.日誌寫入失敗只印出`output <類別> failed: ...`,不影響回傳之結果.
+
 ## Build an executable file:
 You can use `./src/compile.js` and the built-in [single executable applications (SEA)](https://nodejs.org/api/single-executable-applications.html) of Node.js to compile `w-backup` into an executable file. Run `npm i` in the repository first, which installs `postject` (devDependency) to inject the SEA blob.
 
@@ -124,6 +139,19 @@ path/to/wb.exe path/to/setting.json
 ```
 
 ## Breaking changes
+
+### Stricter cleanup, per-call log settings and `level: 0`
+Applies to the release after 1.0.102.
+
+- **Cleanup deletes only exact matches**: **Before**: `format` was ignored and file names were parsed loosely, so files such as `12345.pdf`, `log-2019.txt` or `2020.zip` could be deleted, and with formats such as `DDMMYYYY` or `YYMMDD`, backups only a few days old could be deleted. **After**: a file is deleted only when its name matches `format` completely, the date is valid and it is older than `dayLimit` days. Files whose name does not match `format` or whose date is invalid are kept and listed as `invalid fnt[...]`, which makes the step fail (the items after it are not run), as it already did for unparsable names.
+- **Check your settings before upgrading**: files named `2026-01-31.zip` need `format: 'YYYY-MM-DD'`. With the default `YYYYMMDD` they are no longer deleted.
+- **`format` is validated**: only `YYYY` or `YY` (read as 20YY), `MM` and `DD`, each exactly once, with separators that are neither letters nor digits. Anything else (including `YYYYMM`) is rejected and nothing is deleted.
+- **`backupFolder`** (deep import `w-backup/src/backupFolder.mjs`): without `pre`, backups older than `dayLimit` (default 365) **are now deleted** (before, none were ever removed). With `pre`, only files whose name starts with `pre` are cleaned up; the others are kept and listed by their full name in `msg.keep`. `level: 0` now stores without compression (before, it was changed to 1).
+- **`backupFolder` with `format`**: an unsupported `format` only makes the cleanup fail (reported in `msg.keep`), the archive is still created. Its own archives are always named `<pre>YYYYMMDD.7z`, so with another `format` such as `YYYY-MM-DD` the cleanup handles files matching that format and keeps its own archives, listing them as `invalid fnt[...]`.
+- **`level`** strings in hexadecimal, binary or octal notation (such as `'0x5'`) are no longer read as numbers; the default 1 is used.
+- **`src` / `tar`** that are not non-empty strings are rejected with `invalid src` / `invalid tar` (`keepFiles` included).
+- **Logs**: `logFd`, `logWhenSuccess` and `logWhenError` no longer carry over to the next call in the same process. A log that cannot be written no longer leaves the returned promise pending.
+- **Executable**: `bin/wb.exe` must be rebuilt to get these changes.
 
 ### Path handling, links and overlapping folders (from `wsemi` 1.9.85)
 Applies to the release after 1.0.83.

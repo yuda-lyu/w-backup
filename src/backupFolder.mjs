@@ -3,15 +3,14 @@ import get from 'lodash-es/get.js'
 import cint from 'wsemi/src/cint.mjs'
 import isestr from 'wsemi/src/isestr.mjs'
 import ispint from 'wsemi/src/ispint.mjs'
-import replace from 'wsemi/src/replace.mjs'
-import getFileTrueName from 'wsemi/src/getFileTrueName.mjs'
+import iseint from 'wsemi/src/iseint.mjs'
 import getPathParent from 'wsemi/src/getPathParent.mjs'
 import fsIsFile from 'wsemi/src/fsIsFile.mjs'
 import fsIsFolder from 'wsemi/src/fsIsFolder.mjs'
 import fsCreateFolder from 'wsemi/src/fsCreateFolder.mjs'
 // import mZip from 'w-zip/src/mZip.mjs'
 import m7z from 'w-zip/src/m7z.mjs'
-import keepFiles from './keepFiles.mjs'
+import keepFiles, { getMainName } from './keepFiles.mjs'
 
 
 let backupFolder = async(fdSrc, fdTar, opt = {}) => {
@@ -29,15 +28,9 @@ let backupFolder = async(fdSrc, fdTar, opt = {}) => {
         fsCreateFolder(fdTar)
     }
 
-    //level
+    //level, 0~9之整數(0為僅儲存), 其餘取預設1
     let level = get(opt, 'level', 1)
-    if (!ispint(level)) {
-        level = 1
-    }
-    level = cint(level)
-    if (level < 0 || level > 9) {
-        level = 1
-    }
+    level = iseint(level, { min: 0, max: 9 }) ? Number(level) : 1
 
     //pw
     let pw = get(opt, 'pw', '')
@@ -52,11 +45,8 @@ let backupFolder = async(fdSrc, fdTar, opt = {}) => {
     }
     dayLimit = cint(dayLimit)
 
-    //format
+    //format, 原值交keepFiles判定(未給取預設, 不支援者其清理失敗記於回傳之msg.keep)
     let fmt = get(opt, 'format', null)
-    if (!isestr(fmt)) {
-        fmt = 'YYYYMMDD'
-    }
 
     //pre
     let pre = get(opt, 'pre', '')
@@ -93,11 +83,13 @@ let backupFolder = async(fdSrc, fdTar, opt = {}) => {
     //zipFolder, 發生錯誤得報錯
     let rZip = await m7z.zipFolder(fdSrc, fdTarDay, optZip)
 
-    //funParseFileName
+    //funParseFileName, 有前綴pre時僅認以pre起首者, 取其後之字串為日期; 不以pre起首者回傳''使其不被清理
     let funParseFileName = (fn) => {
-        fn = getFileTrueName(fn)
-        fn = replace(fn, pre, '')
-        return fn
+        fn = getMainName(fn)
+        if (pre === '') {
+            return fn
+        }
+        return fn.startsWith(pre) ? fn.slice(pre.length) : ''
     }
 
     //keepFiles, 發生錯誤儲存不報錯

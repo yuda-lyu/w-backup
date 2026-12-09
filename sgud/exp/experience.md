@@ -18,3 +18,10 @@
 
 10. **wsemi 1.9.80 起列舉函數之預設由 1 層改為窮舉**:`keepFiles` 原省略 `fsGetFilesInFolder` 之第 2 參數以取第 1 層,不改則升版後會進入子資料夾、刪除其內之過期檔(2026-11-26 以 wsemi 1.9.80 實測);改為 `{ levelLimit: 1 }`(規則帳本 R5)。`test/unit-keepFiles.test.mjs` 之鑑別力以鏡像根(只複製 `src/keepFiles.mjs` 與測試檔,不建目錄連結,裸名匯入向上解析至本套件之 `node_modules`)注入 6 種變異驗證:對照(不變異)全綠;省略第 2 參數、`{}`、`{ levelLimit: 3 }` 紅 S02、S03、S06;`{ levelLimit: 2 }` 紅 S02、S06;數字 `1`(舊寫法,拋 `invalid opt`)紅 S01、S05、S06。省略第 2 參數即升版前之 `HEAD` 寫法,故亦為修前紅。
 11. **`dist/w-backup.umd.js` 內含發布時之 wsemi**:本輪不重建 `dist`(發布時自動產製),`bin/wb.exe` 亦由 `dist` 內嵌;故 `api-compile-sea` 對照之行為仍為舊 wsemi(預設 1 層)。下次發布重建 `dist` 後,因 `keepFiles` 已明給 `{ levelLimit: 1 }`,行為不變。
+
+## 清理規則收嚴(2026-12-09)
+
+12. **舊版清理刪錯檔之成因是 `dayjs(字串, 格式)` 未載 `customParseFormat`**:格式引數被忽略而寬鬆解析,`12345.pdf`、`log-2019.txt`、`2020.zip` 皆得出日期;`DDMMYYYY`、`YYMMDD` 之檔則解析成錯日期,近日之新檔可被刪(實測 `DDMMYYYY` 同時留下 40 天前者,`YYMMDD` 則全刪)。改為自行把 `format` 編成整串比對之正規式,有效日期以 wsemi `isday` 判。
+13. **解析收嚴後,README 與 JSDoc 之範例即失效**:範例造 `20200101.zip`,而範例所用之 `setting-zip.json` 其 `format` 為 `YYYY-MM-DD`——舊版寬鬆解析照刪,收嚴後整步 reject。測試全綠看不出,由獨立審查指出;改解析規則時把文件範例原文抽出實跑(只改 import 來源)。
+14. **wsemi `getFileTrueName` 是路徑函數**:於各平台皆以 `\` 分割,用於列舉所得之裸檔名時,POSIX 之 `x\20000101.zip` 會被當成 `20000101`。清理類取主名用本套件之 `getMainName`(R6)。此類檔名 Windows 建不出來,呼叫點之接線案(K20、B09)只能在 POSIX 跑;純函數部分另以字串案(K18)於各平台驗。
+15. **一次呼叫之落定不得依賴 `console.log` 不拋錯**:通報分支在 `catch` 內再拋,`then` 之回呼中斷、promise 不再落定(L13)。全域 `console` 本身不拋串流錯誤,只有宿主替換 `console.log` 時才會發生。
