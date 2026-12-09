@@ -3,6 +3,7 @@ import fs from 'fs'
 import JSON5 from 'json5'
 import dayjs from 'dayjs'
 import get from 'lodash-es/get.js'
+import each from 'lodash-es/each.js'
 import split from 'lodash-es/split.js'
 import join from 'lodash-es/join.js'
 import genPm from 'wsemi/src/genPm.mjs'
@@ -23,9 +24,111 @@ import strright from 'wsemi/src/strright.mjs'
 import o2j from 'wsemi/src/o2j.mjs'
 import fsCreateFolder from 'wsemi/src/fsCreateFolder.mjs'
 import fsCopyFolder from 'wsemi/src/fsCopyFolder.mjs'
+import getDiagSecrets from 'wsemi/src/getDiagSecrets.mjs'
+import genDiagStreamMasker from 'wsemi/src/genDiagStreamMasker.mjs'
 // import mZip from 'w-zip/src/mZip.mjs'
 import m7z from 'w-zip/src/m7z.mjs'
-import keepFiles from './keepFiles.mjs'
+import { keepFilesCore } from './keepFiles.mjs'
+import toFixedErr from './toFixedErr.mjs'
+
+
+//toLogVal, 排錯資訊之欄位值: 字串原樣, 未給為null, 其餘轉字串; 不得拋錯
+function toLogVal(v) {
+    try {
+        if (v === undefined || v === null) {
+            return null
+        }
+        return String(v)
+    }
+    catch (err) {
+        return '(unreadable)'
+    }
+}
+
+
+//toLogErr, 排錯資訊之原始錯誤: Error取code與訊息(JSON序列化不含message), 其餘(固定訊息, 7-Zip輸出等)轉字串; 不得拋錯
+function toLogErr(err) {
+    try {
+        if (err instanceof Error) {
+            let r = {}
+            if (err.code !== undefined) {
+                r.code = toLogVal(err.code)
+            }
+            r.message = toLogVal(err.message)
+            return r
+        }
+    }
+    catch (errRead) {} //讀取拋錯之值走下一行
+    return toLogVal(err)
+}
+
+
+//genDiag, 一個失敗步驟之排錯資訊: src, tar取步驟實際使用者(日期樣板置換後), 步驟於置換前即失敗者取設定值; 不得拋錯
+function genDiag(ctx, error) {
+    function read(k) {
+        try {
+            return toLogVal(ctx[k] !== undefined ? ctx[k] : get(ctx.v, k))
+        }
+        catch (err) {
+            return '(unreadable)'
+        }
+    }
+    let d = { step: toLogVal(ctx.step), src: read('src'), tar: read('tar'), error: toLogErr(error) }
+    if (ctx.deleteErrors !== undefined && ctx.deleteErrors.length > 0) {
+        d.deleteErrors = ctx.deleteErrors //清理刪除失敗之完整路徑與原生錯誤
+    }
+    return d
+}
+
+
+//snapPw, 步驟之pw只讀一次(快照), 供該步驟之判定與錯誤日誌之遮罩; 讀取拋錯者bad為true, 拋出之內容可能含密碼, 不保留
+function snapPw(v) {
+    try {
+        return { pw: get(v, 'pw'), bad: false }
+    }
+    catch (err) {
+        return { pw: undefined, bad: true }
+    }
+}
+
+
+//listNested, 非字串之pw(該步驟將被拒絕)為陣列或物件時, 其內之字串與數字亦須入遮罩清單: 只讀自有資料屬性, 深度至多3層(循環參照不致無窮遞迴), 讀取拋錯者略過
+function listNested(v, depth = 0, out = []) {
+    try {
+        if (v === null || typeof v !== 'object' || depth >= 3) {
+            return out
+        }
+        for (let k of Object.keys(v)) {
+            let x = Object.getOwnPropertyDescriptor(v, k).value
+            if (typeof x === 'string' || typeof x === 'number') {
+                out.push(x)
+            }
+            else {
+                listNested(x, depth + 1, out)
+            }
+        }
+    }
+    catch (err) {} //讀取拋錯之值略過(其內容不寫日誌)
+    return out
+}
+
+
+//getPw, 密碼為安全相關參數: 未給(undefined, null)為''(不加密), 字串原值回傳, 其餘(含讀取拋錯者)回傳null供呼叫端拒絕(不得改為不加密)
+function getPw(snap) {
+    try {
+        let pw = snap.pw
+        if (snap.bad) {
+            return null
+        }
+        if (pw === undefined || pw === null) {
+            return ''
+        }
+        return isstr(pw) ? pw : null
+    }
+    catch (err) {
+        return null //判型拋錯亦屬無效
+    }
+}
 
 
 function rep(c) {
@@ -175,11 +278,12 @@ function ck7z(r) {
 }
 
 
-async function unzip(v) {
+async function unzip(v, ctx) {
 
     //params
     let src = get(v, 'src', null)
     let tar = get(v, 'tar', null)
+    Object.assign(ctx, { src, tar }) //排錯行用本次讀得之值, 不另讀
 
     //check
     if (!isestr(src)) {
@@ -192,10 +296,11 @@ async function unzip(v) {
     //rep
     src = rep(src)
     tar = rep(tar)
+    Object.assign(ctx, { src, tar })
 
     //check
     if (!fsIsFile(src)) {
-        return Promise.reject('src is not file: ' + src)
+        return Promise.reject('invalid src: must be an existing file')
     }
 
     //unzip
@@ -208,11 +313,12 @@ async function unzip(v) {
 }
 
 
-async function copyFile(v) {
+async function copyFile(v, ctx) {
 
     //params
     let src = get(v, 'src', null)
     let tar = get(v, 'tar', null)
+    Object.assign(ctx, { src, tar }) //排錯行用本次讀得之值, 不另讀
 
     //check
     if (!isestr(src)) {
@@ -225,10 +331,11 @@ async function copyFile(v) {
     //rep
     src = rep(src)
     tar = rep(tar)
+    Object.assign(ctx, { src, tar })
 
     //check
     if (!fsIsFile(src)) {
-        return Promise.reject('src is not file: ' + src)
+        return Promise.reject('invalid src: must be an existing file')
     }
 
     //copyFileSync
@@ -243,11 +350,12 @@ async function copyFile(v) {
 }
 
 
-async function zipFile(v) {
+async function zipFile(v, ctx) {
 
     //params
     let src = get(v, 'src', null)
     let tar = get(v, 'tar', null)
+    Object.assign(ctx, { src, tar }) //排錯行用本次讀得之值, 不另讀
 
     //check
     if (!isestr(src)) {
@@ -257,24 +365,25 @@ async function zipFile(v) {
         return Promise.reject('invalid tar')
     }
 
+    //pw, 於任何讀寫檔之前判定
+    let pw = getPw(ctx.pwSnap)
+    if (pw === null) {
+        return Promise.reject('invalid pw: must be a string')
+    }
+
     //rep
     src = rep(src)
     tar = rep(tar)
+    Object.assign(ctx, { src, tar })
 
     //check
     if (!fsIsFile(src)) {
-        return Promise.reject('src is not file: ' + src)
+        return Promise.reject('invalid src: must be an existing file')
     }
 
     //level, 0~9之整數(0為僅儲存), 其餘取預設1
     let level = get(v, 'level', 1)
     level = iseint(level, { min: 0, max: 9 }) ? Number(level) : 1
-
-    //pw
-    let pw = get(v, 'pw', '')
-    if (!isstr(pw)) {
-        pw = ''
-    }
 
     //opt
     let opt = {
@@ -292,11 +401,12 @@ async function zipFile(v) {
 }
 
 
-async function copyFolder(v) {
+async function copyFolder(v, ctx) {
 
     //params
     let src = get(v, 'src', null)
     let tar = get(v, 'tar', null)
+    Object.assign(ctx, { src, tar }) //排錯行用本次讀得之值, 不另讀
 
     //check
     if (!isestr(src)) {
@@ -309,10 +419,11 @@ async function copyFolder(v) {
     //rep
     src = rep(src)
     tar = rep(tar)
+    Object.assign(ctx, { src, tar })
 
     //check
     if (!fsIsFolder(src)) {
-        return Promise.reject('src is not folder: ' + src)
+        return Promise.reject('invalid src: must be an existing folder')
     }
 
     //fsCopyFolder
@@ -327,11 +438,12 @@ async function copyFolder(v) {
 }
 
 
-async function zipFolder(v) {
+async function zipFolder(v, ctx) {
 
     //params
     let src = get(v, 'src', null)
     let tar = get(v, 'tar', null)
+    Object.assign(ctx, { src, tar }) //排錯行用本次讀得之值, 不另讀
 
     //check
     if (!isestr(src)) {
@@ -341,24 +453,25 @@ async function zipFolder(v) {
         return Promise.reject('invalid tar')
     }
 
+    //pw, 於任何讀寫檔之前判定
+    let pw = getPw(ctx.pwSnap)
+    if (pw === null) {
+        return Promise.reject('invalid pw: must be a string')
+    }
+
     //rep
     src = rep(src)
     tar = rep(tar)
+    Object.assign(ctx, { src, tar })
 
     //check
     if (!fsIsFolder(src)) {
-        return Promise.reject('src is not folder: ' + src)
+        return Promise.reject('invalid src: must be an existing folder')
     }
 
     //level, 0~9之整數(0為僅儲存), 其餘取預設1
     let level = get(v, 'level', 1)
     level = iseint(level, { min: 0, max: 9 }) ? Number(level) : 1
-
-    //pw
-    let pw = get(v, 'pw', '')
-    if (!isstr(pw)) {
-        pw = ''
-    }
 
     //opt
     let opt = {
@@ -458,19 +571,22 @@ async function readSetting(fpSetting) {
         return Promise.reject('input path is not file')
     }
 
-    //read and parse
-    let r = null
+    //readFileSync, 讀檔之原生錯誤於回傳前轉為固定詞彙
+    let c = ''
     try {
-
-        //readFileSync
-        let c = fs.readFileSync(fpSetting, 'utf8')
-
-        //parse
-        r = JSON5.parse(c)
-
+        c = fs.readFileSync(fpSetting, 'utf8')
     }
     catch (err) {
         return Promise.reject(err)
+    }
+
+    //parse, 解析錯誤只回行列, 不帶檔案內容(內容可能含密碼)
+    let r = null
+    try {
+        r = JSON5.parse(c)
+    }
+    catch (err) {
+        return Promise.reject(`invalid inp: must be a valid JSON5 file (line ${err.lineNumber}, column ${err.columnNumber})`)
     }
 
     return r
@@ -480,9 +596,11 @@ async function readSetting(fpSetting) {
 /**
  * 檔案或資料夾備份
  *
+ * 設定步驟(settings)給logFd者寫日誌; 錯誤日誌於原錯誤之後逐行附各失敗步驟之排錯資訊(step, src, tar, error, 清理之刪除失敗另有deleteErrors), 各步驟之pw以***取代
+ *
  * @class
- * @param {Array|String} inp 輸入設定陣列或設定檔名稱字串
- * @returns {Promise} 回傳Promise，revolve回傳成功訊息，reject回傳錯誤訊息
+ * @param {Array|String} inp 輸入設定陣列或設定檔(JSON5)路徑字串。zipFile與zipFolder步驟之pw為壓縮密碼字串，未給(undefined、null)或空字串為不加密，給了而非字串者該步驟失敗且不產生壓縮檔
+ * @returns {Promise} 回傳Promise，resolve回傳成功訊息，reject回傳固定錯誤訊息(不含路徑與輸入值)、帶code之Error(檔案系統錯誤)或7-Zip之輸出訊息(含路徑)
  * @example
  * import fs from 'fs'
  * import w from 'wsemi'
@@ -533,6 +651,22 @@ async function WBackup(inp) {
     let logWhenSuccess = false
     let logWhenError = true
 
+    //本次呼叫之排錯資訊與密碼: diags為各失敗步驟之排錯行, ctx為目前步驟, snaps為各步驟之pw快照, pws為各步驟之密碼(供錯誤日誌遮罩)
+    let diags = []
+    let ctx = null
+    let snaps = new Map()
+    let pws = []
+
+    //takePw, 回傳步驟之pw快照, 首次讀得即列入遮罩清單
+    function takePw(v) {
+        if (!snaps.has(v)) {
+            let snap = snapPw(v)
+            snaps.set(v, snap)
+            pws.push(snap.pw, ...listNested(snap.pw))
+        }
+        return snaps.get(v)
+    }
+
     async function core(inp) {
         let s
 
@@ -547,12 +681,19 @@ async function WBackup(inp) {
             return Promise.reject('input is not a string for path of json file or not an array for settings')
         }
 
+        //先取全部步驟之密碼: 任一步驟之錯誤日誌皆不得含任何步驟之密碼(含尚未執行者)
+        each(s, (v) => {
+            takePw(v)
+        })
+
         let msg = []
         try {
 
             //pmSeries, 需循序操作
             let r
             await pmSeries(s, async (v) => {
+
+                ctx = { v, step: 'settings', pwSnap: takePw(v) }
 
                 //settings
                 let settings = get(v, 'settings', null)
@@ -586,38 +727,47 @@ async function WBackup(inp) {
                 }
 
                 //func
+                ctx.step = null
                 let func = get(v, 'func', null)
+                ctx.step = func
 
                 if (func === 'unzip') {
-                    r = await unzip(v)
+                    r = await unzip(v, ctx)
                 }
                 else if (func === 'zipFile') {
-                    r = await zipFile(v)
+                    r = await zipFile(v, ctx)
                 }
                 else if (func === 'zipFolder') {
-                    r = await zipFolder(v)
+                    r = await zipFolder(v, ctx)
                 }
                 else if (func === 'keepFiles') {
                     // r = await keepFiles(v)
                     let fdSrc = get(v, 'src', null)
+                    ctx.src = fdSrc
                     let dayLimit = get(v, 'dayLimit', null)
                     let format = get(v, 'format', null)
-                    r = await keepFiles(fdSrc, dayLimit, { format })
+                    ctx.deleteErrors = []
+                    r = await keepFilesCore(fdSrc, dayLimit, { format }, ctx.deleteErrors)
                 }
                 else if (func === 'copyFile') {
-                    r = await copyFile(v)
+                    r = await copyFile(v, ctx)
                 }
                 else if (func === 'copyFolder') {
-                    r = await copyFolder(v)
+                    r = await copyFolder(v, ctx)
                 }
                 else {
-                    r = 'error: invalid func'
+                    msg.push('error: invalid func') //不帶func之值
+                    diags.push(genDiag(ctx, 'error: invalid func'))
+                    return
                 }
                 msg.push(`${func} ${r}`)
             })
 
         }
         catch (err) {
+            if (ctx !== null) {
+                diags.push(genDiag(ctx, err))
+            }
             return Promise.reject(err)
         }
 
@@ -629,7 +779,8 @@ async function WBackup(inp) {
     }
 
     //logMsg, 寫日誌失敗只通報, 不拋錯: 不得影響主流程之resolve與reject
-    function logMsg(type, msg) {
+    //heads各寫為格式化JSON, 其後lines每項一行JSON; 錯誤日誌遮罩各步驟之密碼(只遮已知密碼, 長輸出不截斷)
+    function logMsg(type, heads, lines = []) {
         if (logFd !== '') {
             try {
 
@@ -648,8 +799,32 @@ async function WBackup(inp) {
                 let fn = `${type}-${now2strp()}.log`
                 fn = logFd + fn
 
+                //secrets, 錯誤日誌遮罩各步驟之密碼
+                let secrets = null
+                if (type === 'error' && pws.length > 0) {
+                    secrets = getDiagSecrets({ password: pws })
+                }
+
+                //maskVal, 遮罩單一字串值(長輸出不截斷)
+                let maskVal = (v) => {
+                    if (typeof v !== 'string') {
+                        return v
+                    }
+                    let sm = genDiagStreamMasker(secrets, { credPatterns: false })
+                    return sm.push(v) + sm.flush()
+                }
+
+                //ser, 序列化; 需遮罩者逐個字串值遮罩後才序列化(對序列化後之全文遮罩, 很短之密碼會吃掉JSON之引號等結構字元)
+                let ser = (x, pretty) => {
+                    let c = o2j(x, pretty)
+                    if (secrets === null || c === '') {
+                        return c
+                    }
+                    return JSON.stringify(JSON.parse(c, (k, v) => maskVal(v)), null, pretty ? 2 : undefined)
+                }
+
                 //msg
-                msg = o2j(msg, true)
+                let msg = [...heads.map((h) => ser(h, true)), ...lines.map((d) => ser(d, false))].join('\n')
 
                 //write
                 fs.writeFileSync(fn, msg, 'utf8')
@@ -674,16 +849,19 @@ async function WBackup(inp) {
         .then((msg) => {
             //console.log('then', msg)
             if (logWhenSuccess) {
-                logMsg('success', msg)
+                logMsg('success', [msg])
+            }
+            if (logWhenError && diags.length > 0) { //清單中有不認得之func者呼叫仍resolve, 排錯行寫入錯誤日誌
+                logMsg('error', [], diags)
             }
             pm.resolve(msg)
         })
         .catch((err) => {
             //console.log('catch', err)
             if (logWhenError) {
-                logMsg('error', err)
+                logMsg('error', [err], diags) //日誌保留原錯誤(可含路徑)供排查, 其後附各失敗步驟之排錯行
             }
-            pm.reject(err)
+            pm.reject(toFixedErr(err)) //回傳值不帶路徑
         })
 
     return pm

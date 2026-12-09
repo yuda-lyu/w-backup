@@ -124,7 +124,7 @@ describe('unit-WBackup-params', function() {
         }
     })
 
-    it('P05 keepFiles之src非非空字串者以固定訊息reject(不回顯值); 非資料夾之字串仍回報路徑', async function() {
+    it('P05 keepFiles之src非非空字串者以固定訊息reject; 非資料夾之字串亦以固定訊息(皆不回顯值)', async function() {
         let bads = [undefined, null, '', 0, 123, true, {}, ['a'], () => 'x']
         for (let [i, src] of bads.entries()) {
             let r = await settle(WBackup([{ func: 'keepFiles', src, dayLimit: 30 }]))
@@ -134,7 +134,7 @@ describe('unit-WBackup-params', function() {
         }
         let none = path.join(fdTest, 'none')
         let r = await settle(WBackup([{ func: 'keepFiles', src: none, dayLimit: 30 }]))
-        assert.deepStrictEqual(r, { ok: false, value: `fdSrc is not folder: ${none}` })
+        assert.deepStrictEqual(r, { ok: false, value: 'invalid src: must be an existing folder' })
     })
 
 })

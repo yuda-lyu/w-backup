@@ -172,4 +172,44 @@ describe('unit-backupFolder', function() {
         assert.deepStrictEqual(left(p.fdTar), ['db-20000101.', `db-${cYesterday}.7z`, 'x\\db-20000101.7z'].sort())
     })
 
+    it('B10 fdTar非非空字串: reject固定訊息, 不建立任何資料夾或檔案, 不呼叫壓縮', async function() {
+        let { fdSrc } = mk('b10', [])
+        let fdCwd = path.join(fdTest, 'b10', 'cwd') //以空資料夾為工作目錄, 相對路徑之建立(如./undefined/)必落於此
+        fs.mkdirSync(fdCwd)
+        //壓縮替身只記錄並拒絕: 不寫檔, 且使修前之程式不走到清理('/20261208.7z'之清理對象為磁碟根)
+        m7z.zipFolder = async(src, tar) => {
+            calls.push({ src, tar })
+            return Promise.reject('stub')
+        }
+        let cwd = process.cwd()
+        process.chdir(fdCwd)
+        let rs = []
+        try {
+            for (let fdTar of [undefined, null, '', 123, 0, true, {}, ['x'], new String('x')]) { //eslint-disable-line no-new-wrappers
+                try {
+                    await run(fdSrc, fdTar)
+                    rs.push('resolved')
+                }
+                catch (err) {
+                    rs.push(err)
+                }
+            }
+        }
+        finally {
+            process.chdir(cwd)
+        }
+        assert.deepStrictEqual(rs, Array(9).fill('invalid fdTar: must be a non-empty string'))
+        assert.strictEqual(calls.length, 0)
+        assert.deepStrictEqual(fs.readdirSync(fdCwd), [])
+    })
+
+    it('B11 fdTar為尚不存在之資料夾路徑字串: 建立後照常備份', async function() {
+        let o = mk('b11', [])
+        let fdTar = path.join(o.fdTar, 'a', 'b')
+        let r = await run(o.fdSrc, fdTar)
+        assert.strictEqual(r.state, 'success')
+        assert.deepStrictEqual(left(fdTar), [`${cYesterday}.7z`])
+        assert.strictEqual(calls.length, 1)
+    })
+
 })

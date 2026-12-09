@@ -113,12 +113,41 @@ console.log(msg)
 - 副檔名不限(含無副檔名),只去除最後一段:`20200101.tar.gz`不符`YYYYMMDD`;`format`含`.`(如`YYYY.MM.DD`)而檔名無副檔名時,末段會被當成副檔名,該檔不符而保留.
 - `format`預設`YYYYMMDD`,支援之token為`YYYY`,`YY`(視為20YY),`MM`,`DD`,年月日須各出現一次,其餘字元只可為分隔字元(不可含英文字母(含全形),數字(含各種數字字元),`[`,`]`,`/`,`\`),例如`YYYY-MM-DD`,`DD.MM.YYYY`,`YYMMDD`.不支援之`format`會回報`invalid format: ...`,不刪任何檔案.
 - 不符`format`或日期無效(如`20240231`)之檔案不刪除,並列於錯誤訊息`invalid fnt[檔名]`,該步驟因此失敗,其後之步驟不執行.未來日期之檔案保留,不視為錯誤.
+- 逾期而刪不掉之檔案列於錯誤訊息`failed to delete file[檔名] (code 錯誤碼)`,同樣使該步驟失敗.
 - 檔名樣式須與`format`一致:例如以`{todayYYYY-MM-DD}`命名備份者,`format`須給`YYYY-MM-DD`.
 
 ### 其他參數
 
 - `level`(`zipFile`,`zipFolder`):0至9之整數,0為僅儲存不壓縮,預設1;其餘值取預設.
+- `pw`(`zipFile`,`zipFolder`):壓縮密碼字串.未給(`undefined`,`null`)或空字串為不加密;給了而非字串(數字,布林,物件,陣列等)者該步驟以`invalid pw: must be a string`失敗,不產生壓縮檔,其後之步驟不執行,之前步驟之產出保留.設定檔內之數字密碼須加引號,例如`pw: '123456'`.
 - `settings`之`logFd`,`logWhenSuccess`,`logWhenError`只作用於本次呼叫.日誌寫入失敗只印出`output <類別> failed: ...`,不影響回傳之結果.
+
+### 錯誤訊息
+
+回傳(reject)之訊息由本套件產生者不帶路徑與輸入值:
+
+- `invalid src: must be an existing file`,`invalid src: must be an existing folder`:來源不是檔案,或不是資料夾.
+- `operation failed (code 錯誤碼)`:檔案系統錯誤,例如`ENOENT`,`EACCES`;`unzip`步驟回字串,其餘回帶`code`屬性之`Error`.
+- `invalid inp: must be a valid JSON5 file (line 行, column 列)`:設定檔解析失敗.
+- `invalid pw: must be a string`:步驟之`pw`不是字串.
+- `backupFolder`:`invalid fdSrc: must be an existing folder`,`invalid fdTar: must be a non-empty string`,`invalid opt.pw: must be a string`,`invalid opt: must be a readable object`.
+- 7-Zip執行失敗者回7-Zip之輸出訊息(`code[離開碼]: ...`),其內含路徑.
+
+`func`不認得(含未給)之步驟不使整次呼叫失敗,回傳清單中該項為`error: invalid func`,其後之步驟照常.
+
+### 錯誤日誌(`logFd`)
+
+`logWhenError`(預設`true`)開啟且給了`logFd`時,失敗之呼叫寫`error-<時間>.log`:第一段為轉換前之原錯誤(格式化JSON),其後每個失敗步驟各一行JSON,欄位為:
+
+- `step`:步驟名(`func`之值),設定步驟為`settings`.
+- `src`,`tar`:該步驟實際使用者(日期樣板置換後);步驟在置換前即失敗者為設定值;未給為`null`.
+- `error`:固定訊息或7-Zip之輸出原文;系統錯誤為`{ code, message }`(原訊息含路徑).
+- `deleteErrors`:僅清理之刪除失敗者有,列各檔之完整路徑,`code`與`message`.
+
+- 各步驟之`pw`於錯誤日誌之字串值中以`***`取代(含路徑與7-Zip輸出內出現者;`pw`為陣列或物件而被拒絕者,其內之字串與數字亦取代).密碼很短時,值內相同之字元亦被取代,JSON之鍵與結構不受影響.成功日誌不變.
+- `copyFolder`之系統錯誤由依賴元件先改為固定詞彙才拋出,日誌只有`code`與該訊息,不含原訊息.
+- `func`不認得之步驟雖不使呼叫失敗,亦於錯誤日誌各記一行.
+- 設定檔讀不到或解析失敗,以及輸入型別不符者,尚未取得`logFd`,不寫日誌.`backupFolder`沒有日誌.
 
 ## Build an executable file:
 You can use `./src/compile.js` and the built-in [single executable applications (SEA)](https://nodejs.org/api/single-executable-applications.html) of Node.js to compile `w-backup` into an executable file. Run `npm i` in the repository first, which installs `postject` (devDependency) to inject the SEA blob.
@@ -138,7 +167,33 @@ node toolg/compileBySea.mjs
 path/to/wb.exe path/to/setting.json
 ```
 
+離開碼(`node src/compile.js`相同):全部步驟完成為`0`,結果清單印至stdout;呼叫失敗(任一步驟失敗,或設定檔讀不到、解析失敗)為`1`,失敗訊息印至stderr,內容同函式庫回傳之訊息.未給設定檔路徑時印`invalid file path for settings`,離開碼為`0`;`func`不認得之步驟只列於結果清單,離開碼亦為`0`.
+
 ## Breaking changes
+
+### A non-string `pw` is rejected, and returned errors no longer carry paths
+Applies to the release after 1.0.103.
+
+- **`pw` must be a string** (`zipFile`, `zipFolder` steps, settings files and `backupFolder`): **Before**: a number, boolean, object and so on (for example `pw: 123456` in a settings file) was silently replaced by `''`, and the archive was created **without encryption**. **After**: the call is rejected with `invalid pw: must be a string` (`backupFolder`: `invalid opt.pw: must be a string`) and nothing is written for it. `undefined`, `null` and `''` still mean no encryption.
+- **Check before upgrading**: quote numeric passwords (`pw: '123456'`). Archives made earlier with a non-string `pw` are not encrypted.
+- **Command-line exit code** (`node src/compile.js`, `bin/wb.exe`): **Before**: `0` even when the call was rejected, with the error printed to stdout. **After**: `1` when the call is rejected, and the message is printed to stderr (for an `Error`, its message only). Schedulers that treat a non-zero code as a failure will now report these runs. A missing argument and an unknown `func` still exit with `0`.
+- **`backupFolder` target**: an `fdTar` that is not a non-empty string is rejected with `invalid fdTar: must be a non-empty string`, before any folder or file is created. **Before**: `undefined`, `null` or a number created a folder of that name under the current directory and resolved `success`.
+- **`backupFolder` option object**: an `opt` that is not a plain object (a string, array, class instance and so on) is rejected with `invalid opt: must be a readable object` (`undefined` and `null` still mean no options). `pw` is read from its own properties only.
+- **`backupFolder` with a missing source**: when `fdSrc` is not a folder it now **rejects** with `invalid fdSrc: must be an existing folder` (before, it resolved `{ state: 'success', msg: 'fdSrc[...] does not exist' }`).
+- **Returned errors**:
+
+| Case | Before | After |
+| --- | --- | --- |
+| source is not a file | `src is not file: <path>` | `invalid src: must be an existing file` |
+| source is not a folder (`copyFolder`, `zipFolder`, `keepFiles`) | `src is not folder: <path>`, `fdSrc is not folder: <path>` | `invalid src: must be an existing folder` |
+| file system error | the Node.js error, with `path` | an `Error` `operation failed (code ENOENT)` that only has `code` (a string for the `unzip` step) |
+| a file that cannot be deleted during cleanup | the Node.js error text, with the full path | `failed to delete file[<name>] (code EBUSY)` |
+| settings file cannot be parsed | the `SyntaxError` of JSON5 | `invalid inp: must be a valid JSON5 file (line 2, column 15)` |
+| unknown `func` (an item of the resolved list; the call still succeeds) | `<func> error: invalid func` | `error: invalid func` |
+
+Messages printed by 7-Zip (`code[2]: ...`) are returned unchanged and contain paths.
+
+- **Error logs have more content**: an `error-<time>.log` still starts with the error as it was before the conversion above, followed by one line of JSON per failed step (`step`, `src`, `tar`, `error`, and for cleanup `deleteErrors` with full paths), with passwords replaced by `***`. A call that only has an unknown `func` still resolves, but now writes an error log too. Tools that parse the whole file as one JSON value need to be updated. See 錯誤日誌 above.
 
 ### Stricter cleanup, per-call log settings and `level: 0`
 Applies to the release after 1.0.102.

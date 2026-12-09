@@ -1,4 +1,5 @@
 import fs from 'fs'
+import path from 'path'
 import ot from 'dayjs'
 import get from 'lodash-es/get.js'
 import each from 'lodash-es/each.js'
@@ -89,16 +90,22 @@ function parseDay(fnt, cf) {
  * @param {Object} [opt={}] 輸入設定物件
  * @param {String} [opt.format='YYYYMMDD'] 輸入檔名日期格式字串, 未給(undefined, null, 空字串)取預設, 給了而不支援者reject
  * @param {Function} [opt.funParseFileName] 輸入由檔名取出日期字串之函數, 未給則取去除最後一段副檔名之主名
- * @returns {Promise} 回傳Promise, resolve回傳成功訊息, reject回傳固定錯誤訊息或不符格式之檔名與刪除失敗清單
+ * @returns {Promise} 回傳Promise, resolve回傳成功訊息, reject回傳固定錯誤訊息(不含傳入之路徑), 或以', '串接之不符格式之檔名與刪除失敗之檔名及錯誤碼
  */
 async function keepFiles(fdSrc, dayLimit, opt = {}) {
+    return keepFilesCore(fdSrc, dayLimit, opt)
+}
+
+
+//keepFilesCore, keepFiles之本體; deleteErrors給陣列者, 刪除失敗之完整路徑與原生錯誤另推入之, 供WBackup寫日誌(回傳值不帶路徑)
+export async function keepFilesCore(fdSrc, dayLimit, opt, deleteErrors) {
 
     //check fdSrc, 非非空字串者以固定訊息拒絕, 不回顯值
     if (!isestr(fdSrc)) {
         return Promise.reject('invalid src')
     }
     if (!fsIsFolder(fdSrc)) {
-        return Promise.reject('fdSrc is not folder: ' + fdSrc)
+        return Promise.reject('invalid src: must be an existing folder')
     }
 
     //check
@@ -165,7 +172,17 @@ async function keepFiles(fdSrc, dayLimit, opt = {}) {
             // console.log('delete: ' + v.path)
         }
         catch (err) {
-            errs.push(err)
+            errs.push(`failed to delete file[${v.name}] (code ${err.code})`) //只帶檔名與錯誤碼, 原生訊息含路徑
+            if (Array.isArray(deleteErrors)) {
+                let de = { path: path.resolve(v.path), code: err.code }
+                try {
+                    de.message = err.message
+                }
+                catch (errDiag) {
+                    de.message = '(unreadable)' //原生錯誤之訊息取不到, 不得中止清理與改變回傳值
+                }
+                deleteErrors.push(de)
+            }
         }
 
     })

@@ -8,10 +8,11 @@
 
 | 改動範圍 | 測試檔 |
 |---|---|
-| `src/keepFiles.mjs` | `test/unit-keepFiles.test.mjs`、`test/unit-keepFiles-format.test.mjs`、`test/unit-backupFolder.test.mjs`、`test/unit-WBackup-params.test.mjs`(P05) |
-| `src/WBackup.mjs` | `test/unit-WBackup-log.test.mjs`、`test/unit-WBackup-params.test.mjs`、`test/unit-keepFiles-format.test.mjs`(K16、K16c);改 JSDoc 或 README 之範例者另把範例原文抽出實跑一次(只改 import 來源,於暫存夾) |
-| `src/backupFolder.mjs` | `test/unit-backupFolder.test.mjs` |
-| `src/compile.js`、`toolg/` | `test/api-compile-sea.test.mjs`、`test/unit-no-pkg.test.mjs` |
+| `src/keepFiles.mjs` | `test/unit-keepFiles.test.mjs`、`test/unit-keepFiles-format.test.mjs`、`test/unit-backupFolder.test.mjs`、`test/unit-WBackup-params.test.mjs`(P05)、`test/unit-WBackup-errors.test.mjs`(E03、E09)、`test/unit-WBackup-faillog.test.mjs`(F06、F07) |
+| `src/WBackup.mjs` | `test/unit-WBackup-log.test.mjs`、`test/unit-WBackup-params.test.mjs`、`test/unit-WBackup-pw.test.mjs`、`test/unit-WBackup-errors.test.mjs`、`test/unit-WBackup-faillog.test.mjs`、`test/api-cli.test.mjs`、`test/unit-keepFiles-format.test.mjs`(K16、K16c);改 JSDoc 或 README 之範例者另把範例原文抽出實跑一次(只改 import 來源,於暫存夾) |
+| `src/backupFolder.mjs` | `test/unit-backupFolder.test.mjs`、`test/unit-WBackup-pw.test.mjs`(W07～W09、Z01)、`test/unit-WBackup-errors.test.mjs`(E04、E08、E09) |
+| `src/toFixedErr.mjs` | `test/unit-WBackup-errors.test.mjs` |
+| `src/compile.js`、`toolg/` | `test/api-cli.test.mjs`、`test/api-compile-sea.test.mjs`、`test/unit-no-pkg.test.mjs` |
 
 ## 保留清理(刪除檔案)
 
@@ -52,11 +53,52 @@
 - 已知限制:`path7zexe` 經 `m7z.setProg` 設於 w-zip 之模組單例,仍沿用至下一次呼叫。
 - 測試:`test/unit-WBackup-log.test.mjs`(L07～L10)。
 
-### R11 src、tar 須為非空字串
+### R11 來源與目標參數須為非空字串,於任何寫入之前判定
 
-- 規則:`unzip`、`copyFile`、`zipFile`、`copyFolder`、`zipFolder` 入口以 `isestr` 判定,否則 reject `invalid src`／`invalid tar`;`keepFiles` 之資料夾(設定之 `src`)同以 `isestr` 先判,否則 `invalid src`,非資料夾之字串仍 reject `fdSrc is not folder: <路徑>`。
-- 盤點指令:`git grep -nE "!(src|tar)\b" -- src`,應 0 處。
-- 測試:`test/unit-WBackup-params.test.mjs`(P02、P03、P05)。
+- 規則:`unzip`、`copyFile`、`zipFile`、`copyFolder`、`zipFolder` 入口以 `isestr` 判定,否則 reject `invalid src`／`invalid tar`;`keepFiles` 之資料夾(設定之 `src`,即刪除對象)同以 `isestr` 先判,否則 `invalid src`;`backupFolder` 之 `fdTar`(寫入與清理之目標)非非空字串者於建立任何資料夾或檔案之前 reject `invalid fdTar: must be a non-empty string`。非空字串而非檔案／資料夾者之訊息見 R13。
+- 目標參數站點全集(7 處):五個步驟之 `tar`、`keepFiles` 之資料夾、`backupFolder` 之 `fdTar`,皆已套。不屬本規則者:`settings.logFd`(非非空字串即不寫日誌,不建立任何夾)、`settings.path7zexe`(程式路徑,不是檔案即不採用)、指令列之設定檔路徑(輸入)、`backupFolder` 之 `opt.pre`(選項,非字串視為空字串)。
+- 盤點指令:`git grep -nE "isestr\((src|tar|fdSrc|fdTar)\)" -- src`;`git grep -nE "^[^/]*!(src|tar|fdTar)\b" -- src`,應 0 處(`^[^/]*` 排除註解掉之舊實作)。
+- 測試:`test/unit-WBackup-params.test.mjs`(P02、P03、P05)、`test/unit-backupFolder.test.mjs`(B10、B11)。
+
+### R12 pw 給了非字串即拒絕,不得改為不加密
+
+- 規則:`zipFile`、`zipFolder`(`src/WBackup.mjs`,經 `getPw`;每步驟之 `pw` 只由 `snapPw` 讀一次,判定與遮蔽用同一份)與 `backupFolder`(經 wsemi `getOptReader(…).strict`)之 `pw`:`undefined`、`null`、`''` 不加密;字串原值傳入壓縮;其餘(數字含 `0`、布林含 `false`、物件、陣列、`new String()`、函數等,以及讀取 `pw` 即拋錯者——其拋出之內容不回傳不寫日誌)於**任何讀寫檔之前** reject:步驟 `invalid pw: must be a string`,`backupFolder` `invalid opt.pw: must be a string`;`backupFolder` 之 `opt` 非一般物件 reject `invalid opt: must be a readable object`。訊息不含傳入值;回傳值、日誌、主控台不含密碼。
+- 範圍:檢查於各步驟執行時,前面步驟之產出保留、其後步驟不執行;`unzip` 步驟不讀 `pw`。
+- 盤點指令:`git grep -nE "\bpw\b" -- src`;取值站點全集 3 處(`zipFile`、`zipFolder`、`backupFolder`),判準:非字串即拒絕。
+- 測試:`test/unit-WBackup-pw.test.mjs`(W01～W10;Z01～Z03 需本機 7-Zip,無則略過)。
+
+### R13 回傳之錯誤訊息不帶路徑與輸入值
+
+- 規則:
+  - 本套件之拒絕訊息用固定詞彙:`invalid src: must be an existing file`、`invalid src: must be an existing folder`、`invalid fdSrc: must be an existing folder`(`backupFolder` 之來源不是資料夾即 reject,不回 `success`)、`invalid inp: must be a valid JSON5 file (line L, column C)`(解析錯誤不帶檔案內容:內容可能含密碼)。
+  - 回傳值中之 Node 原生錯誤(含依賴元件拋出者)經 `src/toFixedErr.mjs` 改 `operation failed (code X)`(只帶 `code`);套用處為 `WBackup` 之最終 catch 與 `backupFolder` 之 `m7z.zipFolder`。日誌記原錯誤。`toFixedErr` 不得拋錯(拋錯即回傳之 Promise 永不落定)。
+  - 清理之刪除失敗:回傳值 `failed to delete file[檔名] (code X)`;完整路徑與原生錯誤只進日誌(R14)。
+  - 回傳清單中之錯誤項亦屬回傳值:`func` 不認得之步驟只放 `error: invalid func`,不帶 `func` 之值。
+  - 不在此限(現況維持):7-Zip 子程序之輸出(`code[N]:`,含路徑)、w-zip 之固定字串、清理之 `invalid fnt[主名]`、`invalid src`／`invalid tar`／`invalid dayLimit`／`invalid format: …`／`input path is not file`／`input is not a string …`、成功訊息(`done: <路徑>` 等)。
+- 判準:新增之 reject 與回傳清單中之錯誤項不得串接路徑或輸入值;新增之檔案系統呼叫其錯誤須經上述邊界回傳。
+- 盤點指令:`git grep -nE "reject\(|errs\.push|msg\.push" -- src`,逐一核對引數(註解區之舊實作除外);`git grep -nE "^[^/]*reject\([^)]*\+" -- src` 應 0 處。
+- 測試:`test/unit-WBackup-errors.test.mjs`(E01～E14)、`test/unit-WBackup-params.test.mjs`(P05)、`test/unit-WBackup-log.test.mjs`(L02、L13)。
+
+### R14 失敗時錯誤日誌另記排錯資訊,且不含密碼
+
+- 規則(`src/WBackup.mjs`):
+  - 錯誤日誌(`logWhenError` 且有 `logFd`)= 原錯誤(格式化 JSON;只有不認得之 `func` 時無此段)+ 每個失敗步驟一行 JSON `{ step, src, tar, error, deleteErrors? }`(`genDiag`)。
+  - `src`、`tar` 取步驟實際使用之值(各步驟讀得後即寫入 `ctx`,置換日期樣板後再寫一次;排錯行不另讀設定);置換前即失敗者取設定值;未給為 `null`。`error`:`Error` 取 `{ code, message }`(`code` 未給則省略),其餘轉字串。
+  - 清理之刪除失敗經 `keepFiles.mjs` 之 `keepFilesCore` 第 4 參數取回完整路徑與原生錯誤(訊息取不到者記 `(unreadable)`,不中止清理);公開之 `keepFiles` 簽章與回傳值不變。
+  - 錯誤日誌寫出前,以 wsemi `getDiagSecrets({ password: pws })` + `genDiagStreamMasker(secrets, { credPatterns: false })` 逐個**字串值**遮蔽各步驟之 `pw` 後才序列化(不對序列化後之全文遮蔽:很短之密碼會吃掉 JSON 之引號與鍵);只遮已知密碼(不用憑證樣式比對,免誤遮 7-Zip 輸出),不截斷。成功日誌不加行、不遮蔽;回傳值不受影響。
+  - 密碼之收集:執行任何步驟之前先收集全部步驟之 `pw`(含設定檔讀入者),各步驟之 `pw` 只讀一次(`snapPw` 快照,判定與遮蔽共用;存取器不得被多讀);`pw` 為陣列或物件而被拒絕者,其內之字串與數字(深度至多 3 層,`listNested`)亦入清單;根為物件之設定逐步執行時,尚未收集者於執行該步驟前補收(`takePw`)。不入清單:布林(無秘密性)、可偵測之 Proxy 不展開(`getDiagSecrets` 對其 fail-closed:整份日誌之字串值皆為 `***`,依主控〈診斷輸出與遮罩〉D4)。
+  - 排錯資訊之組裝與寫日誌不得拋錯(拋錯即回傳之 Promise 改變或永不落定)。
+- 已知限制:`copyFolder` 之原生錯誤由 wsemi `fsCopyFolder` 先改固定詞彙,日誌只有 `code` 與固定訊息;`logFd` 取得前之失敗(讀設定檔、輸入型別)與 `backupFolder` 沒有日誌出口。
+- 判準:新增之步驟須把實際使用之 `src`、`tar` 寫入 `ctx`;新增之密碼類參數須加入 `pws`;寫日誌之新出口須經同一遮蔽。
+- 盤點指令:`git grep -nE "Object\.assign\(ctx|ctx\.src =|diags\.push|logMsg\(|deleteErrors\.push" -- src`;站點全集:`Object.assign(ctx` 10 處(五個步驟各二)、`ctx.src =` 1 處(`keepFiles`)、`diags.push` 2 處(不認得之 `func`、步驟失敗)、`logMsg(` 呼叫 3 處(成功、僅不認得之 `func`、失敗)、`deleteErrors.push` 1 處。
+- 測試:`test/unit-WBackup-faillog.test.mjs`(F01～F28)、`test/unit-WBackup-log.test.mjs`(L11)、`test/unit-WBackup-errors.test.mjs`(E05)。
+
+### R15 指令列於呼叫失敗時離開碼 1,訊息印至 stderr
+
+- 規則(`src/compile.js`):`wb(fpSetting)` reject 時以 `console.error` 印回傳之訊息(`Error` 取 `message`,不印堆疊)並設 `process.exitCode = 1`(不呼叫 `process.exit`,免截斷輸出);成功時離開碼 0 且 stderr 為空。缺設定檔路徑、不認得之 `func` 不使呼叫失敗,離開碼 0。第 1 行寫法依 R4 不變。
+- 判準:新增之失敗路徑不得只印 stdout 而以 0 結束。
+- 盤點指令:`git grep -nE "console\.|exitCode|process\.exit" -- src/compile.js`。
+- 測試:`test/api-cli.test.mjs`(C01～C08;以複本執行,`dist/` 以轉接檔代替,不建置)。
 
 ## 打包(單一執行檔)
 

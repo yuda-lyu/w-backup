@@ -25,7 +25,10 @@ else {
             console.log(msg)
         })
         .catch((err) => {
-            console.log(err)
+            //任一步驟reject或拋錯: stderr印回傳之訊息(Error取訊息, 不印堆疊), 離開碼1
+            let m = get(err, 'message')
+            console.error(typeof m === 'string' && m !== '' ? m : err)
+            process.exitCode = 1
         })
 }
 

@@ -185,7 +185,7 @@ describe('unit-keepFiles-format', function() {
         let unlinkSync = fs.unlinkSync
         fs.unlinkSync = (fp) => {
             if (path.basename(fp) === '20200102.zip') {
-                throw new Error('EPERM: fake locked')
+                throw Object.assign(new Error(`EPERM: fake locked, unlink '${fp}'`), { code: 'EPERM' })
             }
             return unlinkSync(fp)
         }
@@ -197,7 +197,7 @@ describe('unit-keepFiles-format', function() {
             fs.unlinkSync = unlinkSync
         }
         assert.strictEqual(r.ok, false)
-        assert.ok(r.value.includes('EPERM: fake locked'), '刪除失敗須回報')
+        assert.strictEqual(r.value, 'failed to delete file[20200102.zip] (code EPERM)', '刪除失敗須回報檔名與錯誤碼')
         assert.deepStrictEqual(left(fd), ['20200102.zip'])
     })
 

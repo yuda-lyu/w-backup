@@ -119,7 +119,7 @@ describe('unit-WBackup-log', function() {
         let logFd = path.join(fd, 'a.txt')
         let src = path.join(fd, 'none.txt')
         let { r, out, rejs } = await run([[{ settings: { logFd } }, { func: 'copyFile', src, tar: path.join(fd, 'b.txt') }]])
-        assert.deepStrictEqual(r, { state: 'rejected', value: `src is not file: ${src}` })
+        assert.deepStrictEqual(r, { state: 'rejected', value: 'invalid src: must be an existing file' })
         assert.ok(out.some((s) => s.startsWith('output error failed: ')))
         assert.strictEqual(rejs.length, 0)
     })
@@ -240,7 +240,7 @@ describe('unit-WBackup-log', function() {
         }
     })
 
-    it('L11 日誌檔名為<success|error>-<14位時間>.log, 內容為2格縮排之JSON', async function() {
+    it('L11 日誌檔名為<success|error>-<14位時間>.log, 內容為2格縮排之JSON, 錯誤日誌其後另附一行排錯資訊', async function() {
         let fd = mk('l11')
         let bad = { func: 'copyFile', src: path.join(fd, 'none.txt'), tar: path.join(fd, 'b.txt') }
         for (let [type, step] of [['success', stepCopy(fd)], ['error', bad]]) {
@@ -249,7 +249,8 @@ describe('unit-WBackup-log', function() {
             let names = logs(logFd)
             assert.strictEqual(names.length, 1, type)
             assert.ok(new RegExp(`^${type}-\\d{14}\\.log$`).test(names[0]), `${type}: ${names[0]}`)
-            assert.strictEqual(fs.readFileSync(path.join(logFd, names[0]), 'utf8'), JSON.stringify(r.value, null, 2), type)
+            let line = type === 'error' ? '\n' + JSON.stringify({ step: 'copyFile', src: bad.src, tar: bad.tar, error: r.value }) : ''
+            assert.strictEqual(fs.readFileSync(path.join(logFd, names[0]), 'utf8'), JSON.stringify(r.value, null, 2) + line, type)
         }
     })
 
@@ -276,7 +277,7 @@ describe('unit-WBackup-log', function() {
 
         let src = path.join(fd, 'none.txt')
         let o2 = await run([[{ settings: { logFd: bad } }, { func: 'copyFile', src, tar: path.join(fd, 'b.txt') }]], { logImpl: broken })
-        assert.deepStrictEqual(o2.r, { state: 'rejected', value: `src is not file: ${src}` })
+        assert.deepStrictEqual(o2.r, { state: 'rejected', value: 'invalid src: must be an existing file' })
         assert.strictEqual(o2.rejs.length, 0)
 
         let logFd = path.join(fd, 'log') //寫檔成功, 其後之通報拋錯
