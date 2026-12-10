@@ -41,3 +41,9 @@
 23. **指令列行為不必建置即可驗**:以子行程跑 `src/compile.js` 之複本,其 `../dist/w-backup.umd.js` 以轉接檔(`require` 目前之 `src/WBackup.mjs`)代替;轉接檔內可先替換 `m7z` 之函數以造多行之 7-Zip 失敗輸出(`test/api-cli.test.mjs`)。
 24. **變異存活之補案要點**:防呆分支(讀取拋錯、無法轉字串者記為 `(unreadable)`)、「恰一個」之邊界(`length > 0` 於恰 1 個時之判定)、日期樣板置換後之值(五個步驟各二處賦值)、深度界線(`listNested` 之第 3、4 層)、遮蔽時之格式(縮排 2 格)與以 `undefined` 拒絕(原錯誤段為空字串)各需專屬案(F18~F28);只靠「日誌不含 pw」之斷言殺不到這些。`pws` 於寫日誌時恆有至少 1 項(每個步驟皆入清單,未給 pw 者亦入 `undefined`),故「`> 0`」與「`>= 0`」不可分(等價),而「`> 1`」須以單一步驟內含 `logFd` 與 pw 之案才殺得到(F22)。
 25. **mutcheck 之 `--rerun` 預設以 `npm test` 全套重跑**(不沿用首跑之 `--test-files`);某變異使工作行程因未被等候之 Promise 拒絕而崩潰(無 JSON 輸出)時,全套重跑被判 survived,改以 `--test-files <本輪之測試檔>` 單獨重跑才見 killed;重跑之輸出夾預設落 `tmp/mutcheck/<時間>`,結案前須清。
+
+## `copyFolder` 之排錯(2026-12-10,第 1043 項)
+
+26. **wsemi `fsCopyFolder` 之 `opt.funLog` 所交 `detail` 之兩欄遮罩程度不同**(wsemi 1.9.112 實測):`err` 為遮罩副本(`path` 與訊息內之路徑為 `***`,保留 `code`、`syscall`、`errno`);`rel` 為來源內之相對路徑原文,資料夾名含密碼字樣時照樣帶出,須經本套件錯誤日誌之密碼遮蔽(F29)。經驗 20 之「日誌取不到原訊息」自此改為排錯行之 `copyErrors`。
+27. **只在固定訊息以外之失敗才有診斷**:來源不是資料夾、目標在來源內、含連結等 wsemi 固定訊息之失敗不呼叫 `funLog`;成功亦不呼叫。故 `ctx.copyErrors` 於呼叫前設為空陣列、排錯行只在非空時列出,「`length > 0` 改 `>= 0`」之變異須以「目標在來源內」之案殺(F30)。
+28. **修前紅以鏡像根取得**:`git archive HEAD src | tar -x -C tmp/<案>/pre` 加本輪測試檔,以 `quiet-run --cwd <鏡像根>` 跑套件之 mocha;裸名匯入向上解析至本套件之 `node_modules`(同經驗 19)。新模組之單元測試於鏡像根為載入失敗,分列,不算紅。

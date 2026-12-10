@@ -154,6 +154,18 @@ function codeUnderFile(fp) {
 }
 
 
+//codeMkdirOn, 對既有檔案建立資料夾之原生錯誤碼(隨平台而異; 該檔不變)
+function codeMkdirOn(fp) {
+    try {
+        fs.mkdirSync(fp, { recursive: true })
+    }
+    catch (err) {
+        return err.code
+    }
+    return ''
+}
+
+
 describe('unit-WBackup-faillog', function() {
     this.timeout(30000)
 
@@ -228,11 +240,12 @@ describe('unit-WBackup-faillog', function() {
         let fpBlock = path.join(o.fd, 'block.txt') //須在來源之外
         fs.writeFileSync(fpBlock, 'x', 'utf8')
         let tarBad = path.join(fpBlock, 'sub')
-        //wsemi之fsCopyFolder回傳之原生錯誤已改固定詞彙加錯誤碼(不含路徑與原訊息), 日誌所能記者即此
+        //wsemi之fsCopyFolder回傳之原生錯誤已改固定詞彙加錯誤碼(不含路徑與原訊息); 出錯處與原錯誤由其funLog交出, 記於copyErrors(另見F29)
         let { r, logFd } = await runStep(o, 'native', { func, src: o.fdSrc, tar: tarBad, pw: PW })
         assert.strictEqual(r.value.message, `operation failed (code ${r.value.code})`)
         let { d } = checkLog(logFd, { step: func, src: o.fdSrc, tar: tarBad }, 'native')
         assert.deepStrictEqual(d.error, { code: r.value.code, message: r.value.message })
+        assert.deepStrictEqual(d.copyErrors.map((v) => [v.rel, v.code]), [['data.txt', r.value.code]]) //出錯處為來源根之檔(其目標上層資料夾建不成)
     })
 
     it('F05 zipFolder之失敗: 日誌含步驟名, src, tar與原始錯誤', async function() {
@@ -721,6 +734,80 @@ describe('unit-WBackup-faillog', function() {
         let { d } = checkLog(logFd, { step: 'keepFiles', src: o.fdTar, tar: null }, 'del')
         assert.deepStrictEqual(d.deleteErrors, [{ path: path.join(o.fdTar, '20200101.7z'), code: 'EBUSY', message: '(unreadable)' }])
         assert.deepStrictEqual(fs.readdirSync(o.fdTar), ['20200101.7z'], '其餘逾期檔照常刪除')
+    })
+
+    //需求來源: 第1043項(主控裁示). copyFolder傳入wsemi fsCopyFolder之funLog, 系統錯誤之出錯處(自來源起之相對路徑)與原錯誤之code記於該步驟排錯行之copyErrors; 回傳值與reject之固定詞彙不變; 排錯行只寫入錯誤日誌, 不含pw
+    it('F29 copyFolder之子資料夾建不成(目標內有同名之檔): 回傳不變, 排錯行之copyErrors含出錯處之相對路徑與原錯誤之code, 不含pw, 不寫主控台', async function() {
+        let o = mk('f29')
+        let name = `k_${PW}` //出錯處之名稱含pw: 檢驗排錯行之遮罩
+        fs.mkdirSync(path.join(o.fdSrc, 'lv1', name), { recursive: true })
+        fs.writeFileSync(path.join(o.fdSrc, 'lv1', name, 'in.txt'), 'in', 'utf8')
+        let fpBlock = path.join(o.fdTar, 'lv1', name) //目標內與來源子資料夾同名之檔
+        fs.mkdirSync(path.dirname(fpBlock), { recursive: true })
+        fs.writeFileSync(fpBlock, 'block', 'utf8')
+        let code = codeMkdirOn(fpBlock)
+        assert.ok(/^E[A-Z]+$/.test(code), code)
+
+        let outs = []
+        let saved = { log: console.log, info: console.info, warn: console.warn, error: console.error }
+        for (let k of Object.keys(saved)) {
+            console[k] = (...a) => outs.push([k, a.map(String).join(' ')])
+        }
+        let logFd = path.join(o.fd, 'log')
+        let r
+        try {
+            r = await settle(WBackup([{ settings: { logFd } }, { func: 'copyFolder', src: o.fdSrc, tar: o.fdTar, pw: PW }]))
+        }
+        finally {
+            Object.assign(console, saved)
+        }
+
+        //①回傳值逐字不變: 固定詞彙加錯誤碼之Error, 只帶code
+        assert.strictEqual(r.ok, false)
+        assert.ok(r.value instanceof Error)
+        assert.strictEqual(r.value.message, `operation failed (code ${code})`)
+        assert.deepStrictEqual(Object.keys(r.value), ['code'])
+        assert.strictEqual(r.value.code, code)
+
+        //②排錯行: copyErrors為出錯處自來源起之相對路徑與原錯誤之code, message(原訊息內之路徑已由wsemi遮為***); ③不含pw(checkLog), 名稱內之pw遮罩
+        let { d, head } = checkLog(logFd, { step: 'copyFolder', src: o.fdSrc, tar: o.fdTar }, 'f29')
+        assert.deepStrictEqual(JSON.parse(head), { code }, '原有日誌內容不變')
+        assert.deepStrictEqual(d.error, { code, message: `operation failed (code ${code})` })
+        assert.strictEqual(d.copyErrors.length, 1)
+        assert.deepStrictEqual(Object.keys(d.copyErrors[0]), ['rel', 'code', 'message'])
+        assert.strictEqual(d.copyErrors[0].rel, 'lv1/k_***')
+        assert.strictEqual(d.copyErrors[0].code, code)
+        assert.ok(d.copyErrors[0].message.startsWith(`${code}: `) && d.copyErrors[0].message.includes('mkdir'), d.copyErrors[0].message)
+
+        //排錯行只寫入錯誤日誌: 主控台只有日誌位置之通報
+        assert.deepStrictEqual(outs.map((v) => v[0]), ['log'], JSON.stringify(outs))
+        assert.ok(outs[0][1].startsWith('output error to: '), outs[0][1])
+    })
+
+    it('F30 copyFolder成功或以固定訊息失敗: 排錯行無copyErrors', async function() {
+        let o = mk('f30')
+
+        //④成功之複製, 其後步驟失敗: 只有該步驟之排錯行, 且無copyErrors
+        let tarOk = path.join(o.fdTar, 'ok')
+        let tarX = path.join(o.fdTar, 'x.txt')
+        let logFd = path.join(o.fd, 'log-ok')
+        let r = await run([{ settings: { logFd } }, { func: 'copyFolder', src: o.fdSrc, tar: tarOk, pw: PW }, { func: 'copyFile', src: o.none, tar: tarX }])
+        assert.deepStrictEqual(r, { ok: false, value: msgFile })
+        assert.strictEqual(fs.readFileSync(path.join(tarOk, 'data.txt'), 'utf8'), 'data-f30')
+        let lines = readLog(logFd, 'ok').split('\n')
+        assert.strictEqual(lines.length, 2, lines.join('\n'))
+        assert.deepStrictEqual(JSON.parse(lines[1]), { step: 'copyFile', src: o.none, tar: tarX, error: msgFile })
+
+        //固定訊息之失敗(目標在來源之內, 來源不存在): wsemi不交診斷, 無copyErrors
+        for (let [key, src, tar, msg] of [
+            ['overlap', o.fdSrc, path.join(o.fdSrc, 'inner'), 'invalid fpTar: must not be the same as, inside, or contain fpSrc'],
+            ['nofolder', o.none, path.join(o.fdTar, 'n'), msgFolder],
+        ]) {
+            let { r, logFd } = await runStep(o, key, { func: 'copyFolder', src, tar, pw: PW })
+            assert.deepStrictEqual(r, { ok: false, value: msg }, key)
+            let { d } = checkLog(logFd, { step: 'copyFolder', src, tar }, key)
+            assert.deepStrictEqual(d, { step: 'copyFolder', src, tar, error: msg }, key)
+        }
     })
 
 })

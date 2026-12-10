@@ -12,6 +12,7 @@
 | `src/WBackup.mjs` | `test/unit-WBackup-log.test.mjs`、`test/unit-WBackup-params.test.mjs`、`test/unit-WBackup-pw.test.mjs`、`test/unit-WBackup-errors.test.mjs`、`test/unit-WBackup-faillog.test.mjs`、`test/api-cli.test.mjs`、`test/unit-keepFiles-format.test.mjs`(K16、K16c);改 JSDoc 或 README 之範例者另把範例原文抽出實跑一次(只改 import 來源,於暫存夾) |
 | `src/backupFolder.mjs` | `test/unit-backupFolder.test.mjs`、`test/unit-WBackup-pw.test.mjs`(W07～W09、Z01)、`test/unit-WBackup-errors.test.mjs`(E04、E08、E09) |
 | `src/toFixedErr.mjs` | `test/unit-WBackup-errors.test.mjs` |
+| `src/genCopyFunLog.mjs` | `test/unit-genCopyFunLog.test.mjs`、`test/unit-WBackup-faillog.test.mjs`(F04、F29、F30) |
 | `src/compile.js`、`toolg/` | `test/api-cli.test.mjs`、`test/api-compile-sea.test.mjs`、`test/unit-no-pkg.test.mjs` |
 
 ## 保留清理(刪除檔案)
@@ -82,16 +83,17 @@
 ### R14 失敗時錯誤日誌另記排錯資訊,且不含密碼
 
 - 規則(`src/WBackup.mjs`):
-  - 錯誤日誌(`logWhenError` 且有 `logFd`)= 原錯誤(格式化 JSON;只有不認得之 `func` 時無此段)+ 每個失敗步驟一行 JSON `{ step, src, tar, error, deleteErrors? }`(`genDiag`)。
+  - 錯誤日誌(`logWhenError` 且有 `logFd`)= 原錯誤(格式化 JSON;只有不認得之 `func` 時無此段)+ 每個失敗步驟一行 JSON `{ step, src, tar, error, deleteErrors?, copyErrors? }`(`genDiag`;兩者皆只在非空時列出)。
   - `src`、`tar` 取步驟實際使用之值(各步驟讀得後即寫入 `ctx`,置換日期樣板後再寫一次;排錯行不另讀設定);置換前即失敗者取設定值;未給為 `null`。`error`:`Error` 取 `{ code, message }`(`code` 未給則省略),其餘轉字串。
   - 清理之刪除失敗經 `keepFiles.mjs` 之 `keepFilesCore` 第 4 參數取回完整路徑與原生錯誤(訊息取不到者記 `(unreadable)`,不中止清理);公開之 `keepFiles` 簽章與回傳值不變。
+  - `copyFolder` 之系統錯誤(第 1043 項):呼叫 wsemi `fsCopyFolder(src, tar, { funLog })`(wsemi 1.9.112 起),`funLog` 由 `src/genCopyFunLog.mjs` 產生,把 wsemi 交出之 `{ rel, err }`(原生錯誤被改為固定詞彙時,每次失敗一次;固定訊息之失敗與成功不呼叫)轉為 `{ rel, code, message }` 推入 `ctx.copyErrors`(步驟開始呼叫 `fsCopyFolder` 前設為空陣列),非空時列於排錯行。`rel` 為出錯處自來源起以 `/` 串接之相對路徑;`err` 為 wsemi 之遮罩副本(`path`、`dest` 與訊息內之路徑已為 `***`),故本欄無絕對路徑;`rel` 內之密碼由本規則之日誌遮蔽處理。回傳值與 reject 之固定詞彙不變;不寫主控台(給了 `funLog` 時 wsemi 只交給它)。收集不得拋錯:各欄讀取或轉字串拋錯記 `(unreadable)`,整筆推入失敗即略過;wsemi 亦吞下 `funLog` 之拋錯(`getDiag` 之出口)。
   - 錯誤日誌寫出前,以 wsemi `getDiagSecrets({ password: pws })` + `genDiagStreamMasker(secrets, { credPatterns: false })` 逐個**字串值**遮蔽各步驟之 `pw` 後才序列化(不對序列化後之全文遮蔽:很短之密碼會吃掉 JSON 之引號與鍵);只遮已知密碼(不用憑證樣式比對,免誤遮 7-Zip 輸出),不截斷。成功日誌不加行、不遮蔽;回傳值不受影響。
   - 密碼之收集:執行任何步驟之前先收集全部步驟之 `pw`(含設定檔讀入者),各步驟之 `pw` 只讀一次(`snapPw` 快照,判定與遮蔽共用;存取器不得被多讀);`pw` 為陣列或物件而被拒絕者,其內之字串與數字(深度至多 3 層,`listNested`)亦入清單;根為物件之設定逐步執行時,尚未收集者於執行該步驟前補收(`takePw`)。不入清單:布林(無秘密性)、可偵測之 Proxy 不展開(`getDiagSecrets` 對其 fail-closed:整份日誌之字串值皆為 `***`,依主控〈診斷輸出與遮罩〉D4)。
   - 排錯資訊之組裝與寫日誌不得拋錯(拋錯即回傳之 Promise 改變或永不落定)。
-- 已知限制:`copyFolder` 之原生錯誤由 wsemi `fsCopyFolder` 先改固定詞彙,日誌只有 `code` 與固定訊息;`logFd` 取得前之失敗(讀設定檔、輸入型別)與 `backupFolder` 沒有日誌出口。
-- 判準:新增之步驟須把實際使用之 `src`、`tar` 寫入 `ctx`;新增之密碼類參數須加入 `pws`;寫日誌之新出口須經同一遮蔽。
-- 盤點指令:`git grep -nE "Object\.assign\(ctx|ctx\.src =|diags\.push|logMsg\(|deleteErrors\.push" -- src`;站點全集:`Object.assign(ctx` 10 處(五個步驟各二)、`ctx.src =` 1 處(`keepFiles`)、`diags.push` 2 處(不認得之 `func`、步驟失敗)、`logMsg(` 呼叫 3 處(成功、僅不認得之 `func`、失敗)、`deleteErrors.push` 1 處。
-- 測試:`test/unit-WBackup-faillog.test.mjs`(F01～F28)、`test/unit-WBackup-log.test.mjs`(L11)、`test/unit-WBackup-errors.test.mjs`(E05)。
+- 已知限制:`copyFolder` 之排錯行之 `error` 只有 `code` 與固定訊息(wsemi `fsCopyFolder` 先改固定詞彙),出錯處與原錯誤見 `copyErrors`,其訊息內之路徑為 `***`(wsemi 遮罩);`logFd` 取得前之失敗(讀設定檔、輸入型別)與 `backupFolder` 沒有日誌出口。
+- 判準:新增之步驟須把實際使用之 `src`、`tar` 寫入 `ctx`;新增之密碼類參數須加入 `pws`;寫日誌之新出口須經同一遮蔽;呼叫 wsemi 會淨化原生錯誤之函數而需排錯者,經其 `funLog` 收入 `ctx`(不開 `logDetail`、不寫主控台)。
+- 盤點指令:`git grep -nE "Object\.assign\(ctx|ctx\.src =|diags\.push|logMsg\(|deleteErrors\.push|copyErrors|funLog" -- src`;站點全集:`Object.assign(ctx` 10 處(五個步驟各二)、`ctx.src =` 1 處(`keepFiles`)、`diags.push` 2 處(不認得之 `func`、步驟失敗)、`logMsg(` 呼叫 3 處(成功、僅不認得之 `func`、失敗)、`deleteErrors.push` 1 處、`copyErrors` 於 `WBackup.mjs` 5 行(`genDiag` 2、`copyFolder` 2、JSDoc 1)、`funLog` 於 `WBackup.mjs` 只在 `copyFolder`(傳入 `fsCopyFolder` 1 處、其上之註解 1 行),另為 `src/genCopyFunLog.mjs` 本身。
+- 測試:`test/unit-WBackup-faillog.test.mjs`(F01～F30;F04、F29、F30 為 `copyErrors`)、`test/unit-genCopyFunLog.test.mjs`(G01～G04)、`test/unit-WBackup-log.test.mjs`(L11)、`test/unit-WBackup-errors.test.mjs`(E05)。
 
 ### R15 指令列於呼叫失敗時離開碼 1,訊息印至 stderr
 
