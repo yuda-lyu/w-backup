@@ -140,13 +140,14 @@
 <dl class="details">
     
     <dt class="tag-description">Description:</dt>
-    <dd class="tag-description"><ul class="dummy"><li><p>把來源資料夾壓縮為備份資料夾內之「<pre>&lt;昨日YYYYMMDD&gt;.7z」, 其後清理超過保留天數之舊備份; 當日備份檔已存在則略過</p></li></ul></dd>
+    <dd class="tag-description"><ul class="dummy"><li><p>把來源資料夾壓縮為備份資料夾內之「<pre>&lt;昨日YYYYMMDD&gt;.7z」, 其後清理超過保留天數之舊備份; 當日備份檔已存在則略過</p>
+<p>設定物件給了而無效者(level除外)於來源檢查, 建立資料夾與壓縮之前reject, 不改用預設; 訊息不含傳入之值</p></li></ul></dd>
     
 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="backupFolder.mjs.html">backupFolder.mjs</a>, <a href="backupFolder.mjs.html#line32">line 32</a>
+        <a href="backupFolder.mjs.html">backupFolder.mjs</a>, <a href="backupFolder.mjs.html#line38">line 38</a>
     </li></ul></dd>
     
 
@@ -251,7 +252,7 @@
                 </td>
             
 
-            <td class="description last"><p>輸入來源資料夾路徑字串, 不是資料夾者reject</p></td>
+            <td class="description last"><p>輸入來源資料夾路徑字串, 為指向資料夾之連結(符號連結, junction)者壓縮其所指之資料夾(壓縮檔內最上層為所指處之名稱), 不是資料夾者reject</p></td>
         </tr>
 
     
@@ -287,7 +288,7 @@
                 </td>
             
 
-            <td class="description last"><p>輸入備份儲存資料夾路徑字串, 不存在時建立; 非非空字串者reject'invalid fdTar: must be a non-empty string'且不建立任何檔案或資料夾</p></td>
+            <td class="description last"><p>輸入備份儲存資料夾路徑字串, 不存在時建立, 可為指向資料夾之連結(壓縮與清理皆於所指處); 非非空字串或含NUL者reject'invalid fdTar: must be ...'且不建立任何檔案或資料夾, 建立失敗者reject訊息為'failed to create fdTar'之Error(系統錯誤者帶code)且不壓縮</p></td>
         </tr>
 
     
@@ -327,7 +328,7 @@
                 </td>
             
 
-            <td class="description last"><p>輸入設定物件, 須為一般物件, 給了而非一般物件者reject(undefined, null視為未給)</p>
+            <td class="description last"><p>輸入設定物件, 須為一般物件且只讀其自有屬性, 給了而非一般物件(含類別實例)者reject'invalid opt: must be a readable object'(undefined, null視為未給)</p>
                 <h6>Properties</h6>
                 
 
@@ -443,7 +444,7 @@
             <td class="type">
             
                 
-<span class="param-type">Number</span>
+<span class="param-type">Integer</span>
 
 
 
@@ -470,7 +471,7 @@
                 </td>
             
 
-            <td class="description last"><p>輸入保留天數正整數, 其餘取預設</p></td>
+            <td class="description last"><p>輸入保留天數正整數(可為十進位數字字串), 未給(undefined, null)取預設, 給了而無效(含0, 負數, 小數, Infinity, 空字串, 非十進位寫法如'0x10')者reject'invalid opt.dayLimit: must be a positive integer'</p></td>
         </tr>
 
     
@@ -510,7 +511,7 @@
                 </td>
             
 
-            <td class="description last"><p>輸入清理用之檔名日期格式字串, 支援範圍同keepFiles</p></td>
+            <td class="description last"><p>輸入清理用之檔名日期格式字串, 支援範圍同keepFiles; 不支援者壓縮照常, 清理失敗記於回傳之msg.keep</p></td>
         </tr>
 
     
@@ -550,7 +551,7 @@
                 </td>
             
 
-            <td class="description last"><p>輸入備份檔名前綴字串, 清理時只認以此起首者</p></td>
+            <td class="description last"><p>輸入備份檔名前綴字串, 清理時只認以此起首者, 未給(undefined, null)為不帶前綴; 給了而非字串, 或接上日期與副檔名後不是單一檔名(含'/', '\', ':', '*'等, 或為Windows保留名稱如'con.', 各平台皆同)者reject</p></td>
         </tr>
 
     
@@ -583,7 +584,7 @@
 
         
 <div class="param-desc">
-    <p>回傳Promise, resolve回傳{state:'success',msg:'skip'}或{state:'success',msg:{zip,keep}}(清理失敗記於keep), reject回傳固定錯誤訊息(不含傳入之值與路徑), 帶code之錯誤, 或7z之輸出訊息</p>
+    <p>回傳Promise, resolve回傳{state:'success',msg:'skip'}或{state:'success',msg:{zip,keep}}(清理失敗記於keep), reject回傳固定錯誤訊息(不含傳入之值與路徑), Error(建立fdTar失敗, 或帶code之檔案系統錯誤), 或7z之輸出訊息</p>
 </div>
 
 
@@ -622,13 +623,14 @@
     <dt class="tag-description">Description:</dt>
     <dd class="tag-description"><ul class="dummy"><li><p>清理資料夾第1層中檔名日期超過保留天數之檔案</p>
 <p>只刪除「檔名(去除最後一段副檔名)完全符合format, 解析出之日期有效, 且距今超過dayLimit天」者; 不符format, 日期無效(如2月31日), 未來日期者一律保留, 子資料夾不處理</p>
-<p>format支援之token為YYYY, YY(視為20YY), MM, DD, 年月日須各恰一次, 其餘字元只可為分隔字元(不可含英文字母(含全形), 數字(含各種數字字元), [ ]與路徑分隔字元)</p></li></ul></dd>
+<p>format支援之token為YYYY, YY(視為20YY), MM, DD, 年月日須各恰一次, 其餘字元只可為分隔字元(不可含英文字母(含全形), 數字(含各種數字字元), [ ]與路徑分隔字元)</p>
+<p>不依副檔名篩選; 參數給了而無效者一律於列舉與刪除之前reject, 不改用預設</p></li></ul></dd>
     
 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="keepFiles.mjs.html">keepFiles.mjs</a>, <a href="keepFiles.mjs.html#line95">line 95</a>
+        <a href="keepFiles.mjs.html">keepFiles.mjs</a>, <a href="keepFiles.mjs.html#line96">line 96</a>
     </li></ul></dd>
     
 
@@ -733,7 +735,7 @@
                 </td>
             
 
-            <td class="description last"><p>輸入資料夾路徑字串</p></td>
+            <td class="description last"><p>輸入資料夾路徑字串, 為指向資料夾之連結(符號連結, junction)者清理其所指之資料夾</p></td>
         </tr>
 
     
@@ -746,7 +748,7 @@
             <td class="type">
             
                 
-<span class="param-type">Number</span>
+<span class="param-type">Integer</span>
 
 
 
@@ -769,7 +771,7 @@
                 </td>
             
 
-            <td class="description last"><p>輸入保留天數正整數, 檔名日期距今超過此天數者刪除</p></td>
+            <td class="description last"><p>輸入保留天數正整數(可為十進位數字字串), 檔名日期距今超過此天數者刪除; 未給或無效(含0, 負數, 小數, Infinity, 非十進位寫法如'0x10')者reject'invalid dayLimit: must be a positive integer'</p></td>
         </tr>
 
     
@@ -809,7 +811,7 @@
                 </td>
             
 
-            <td class="description last"><p>輸入設定物件</p>
+            <td class="description last"><p>輸入設定物件, 須為一般物件且只讀其自有屬性, 給了而非一般物件(含類別實例)者reject'invalid opt: must be a readable object'(undefined, null視為未給)</p>
                 <h6>Properties</h6>
                 
 
@@ -910,7 +912,7 @@
                 </td>
             
 
-            <td class="description last"><p>輸入由檔名取出日期字串之函數, 未給則取去除最後一段副檔名之主名</p></td>
+            <td class="description last"><p>輸入由檔名取出日期字串之函數, 未給(undefined, null)則取去除最後一段副檔名之主名, 給了而非函數者reject</p></td>
         </tr>
 
     
@@ -985,7 +987,7 @@
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Mon Dec 21 2026 09:11:29 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Wed Dec 23 2026 20:02:16 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>

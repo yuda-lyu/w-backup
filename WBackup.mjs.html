@@ -63,19 +63,20 @@ import iseint from 'wsemi/src/iseint.mjs'
 import getErrorMessage from 'wsemi/src/getErrorMessage.mjs'
 import pmSeries from 'wsemi/src/pmSeries.mjs'
 import fsIsFile from 'wsemi/src/fsIsFile.mjs'
-import fsIsFolder from 'wsemi/src/fsIsFolder.mjs'
 import replace from 'wsemi/src/replace.mjs'
 import now2str from 'wsemi/src/now2str.mjs'
 import now2strp from 'wsemi/src/now2strp.mjs'
 import strright from 'wsemi/src/strright.mjs'
 import o2j from 'wsemi/src/o2j.mjs'
 import fsCreateFolder from 'wsemi/src/fsCreateFolder.mjs'
+import fsCopyFile from 'wsemi/src/fsCopyFile.mjs'
 import fsCopyFolder from 'wsemi/src/fsCopyFolder.mjs'
 import getDiagSecrets from 'wsemi/src/getDiagSecrets.mjs'
 import genDiagStreamMasker from 'wsemi/src/genDiagStreamMasker.mjs'
 // import mZip from 'w-zip/src/mZip.mjs'
 import m7z from 'w-zip/src/m7z.mjs'
 import { keepFilesCore } from './keepFiles.mjs'
+import getSrcReal from './getSrcReal.mjs'
 import toFixedErr from './toFixedErr.mjs'
 import genCopyFunLog from './genCopyFunLog.mjs'
 
@@ -126,9 +127,32 @@ function genDiag(ctx, error) {
         d.deleteErrors = ctx.deleteErrors //清理刪除失敗之完整路徑與原生錯誤
     }
     if (ctx.copyErrors !== undefined &amp;&amp; ctx.copyErrors.length > 0) {
-        d.copyErrors = ctx.copyErrors //複製資料夾之系統錯誤: 出錯處自來源起之相對路徑與原錯誤之code, message(wsemi fsCopyFolder之funLog)
+        d.copyErrors = ctx.copyErrors //複製檔案與資料夾之系統錯誤: 出錯處自來源起之相對路徑(複製檔案為'')與原錯誤之code, message(wsemi fsCopyFile, fsCopyFolder之funLog)
     }
     return d
+}
+
+
+//readKey, 讀步驟或設定之一鍵(含繼承鍵), 只讀一次: s為'absent'(未給: undefined, null), 'given', 或'unreadable'(讀取拋錯, v為undefined); 不得拋錯
+function readKey(o, k) {
+    try {
+        let v = get(o, k, null)
+        return { s: v === null ? 'absent' : 'given', v }
+    }
+    catch (err) {
+        return { s: 'unreadable', v: undefined }
+    }
+}
+
+
+//isSettings, 設定步驟之settings是否為物件(含類別實例與帶繼承鍵者, 不含陣列與函數); 判型拋錯(已撤銷之Proxy)者為false
+function isSettings(v) {
+    try {
+        return v !== null &amp;&amp; typeof v === 'object' &amp;&amp; !Array.isArray(v)
+    }
+    catch (err) {
+        return false
+    }
 }
 
 
@@ -338,10 +362,10 @@ async function unzip(v, ctx) {
 
     //check
     if (!isestr(src)) {
-        return Promise.reject('invalid src')
+        return Promise.reject('invalid src: must be a non-empty string')
     }
     if (!isestr(tar)) {
-        return Promise.reject('invalid tar')
+        return Promise.reject('invalid tar: must be a non-empty string')
     }
 
     //rep
@@ -349,13 +373,14 @@ async function unzip(v, ctx) {
     tar = rep(tar)
     Object.assign(ctx, { src, tar })
 
-    //check
-    if (!fsIsFile(src)) {
+    //srcReal, 交給依賴元件之來源: 來源為連結者取其所指處
+    let srcReal = getSrcReal(src, 'file')
+    if (srcReal === '') {
         return Promise.reject('invalid src: must be an existing file')
     }
 
     //unzip
-    let r = await m7z.unzip(src, tar)
+    let r = await m7z.unzip(srcReal, tar)
 
     //ck7z
     r = ck7z(r)
@@ -373,10 +398,10 @@ async function copyFile(v, ctx) {
 
     //check
     if (!isestr(src)) {
-        return Promise.reject('invalid src')
+        return Promise.reject('invalid src: must be a non-empty string')
     }
     if (!isestr(tar)) {
-        return Promise.reject('invalid tar')
+        return Promise.reject('invalid tar: must be a non-empty string')
     }
 
     //rep
@@ -384,17 +409,19 @@ async function copyFile(v, ctx) {
     tar = rep(tar)
     Object.assign(ctx, { src, tar })
 
-    //check
-    if (!fsIsFile(src)) {
+    //srcReal, 交給依賴元件之來源: 來源為連結者取其所指處
+    let srcReal = getSrcReal(src, 'file')
+    if (srcReal === '') {
         return Promise.reject('invalid src: must be an existing file')
     }
 
-    //copyFileSync
-    try {
-        fs.copyFileSync(src, tar)
-    }
-    catch (err) {
-        return Promise.reject(err)
+    //fsCopyFile, 目標之上層不存在時建立; 原生錯誤被改為固定詞彙時由funLog交出原錯誤, 收入排錯行(回傳值不變)
+    ctx.copyErrors = []
+    let r = fsCopyFile(srcReal, tar, { funLog: genCopyFunLog(ctx.copyErrors) })
+
+    //check
+    if (r.error) {
+        return Promise.reject(r.error)
     }
 
     return 'done: ' + tar
@@ -410,10 +437,10 @@ async function zipFile(v, ctx) {
 
     //check
     if (!isestr(src)) {
-        return Promise.reject('invalid src')
+        return Promise.reject('invalid src: must be a non-empty string')
     }
     if (!isestr(tar)) {
-        return Promise.reject('invalid tar')
+        return Promise.reject('invalid tar: must be a non-empty string')
     }
 
     //pw, 於任何讀寫檔之前判定
@@ -427,8 +454,9 @@ async function zipFile(v, ctx) {
     tar = rep(tar)
     Object.assign(ctx, { src, tar })
 
-    //check
-    if (!fsIsFile(src)) {
+    //srcReal, 交給依賴元件之來源: 來源為連結者取其所指處
+    let srcReal = getSrcReal(src, 'file')
+    if (srcReal === '') {
         return Promise.reject('invalid src: must be an existing file')
     }
 
@@ -443,7 +471,7 @@ async function zipFile(v, ctx) {
     }
 
     //zipFile
-    let r = await m7z.zipFile(src, tar, opt)
+    let r = await m7z.zipFile(srcReal, tar, opt)
 
     //ck7z
     r = ck7z(r)
@@ -461,10 +489,10 @@ async function copyFolder(v, ctx) {
 
     //check
     if (!isestr(src)) {
-        return Promise.reject('invalid src')
+        return Promise.reject('invalid src: must be a non-empty string')
     }
     if (!isestr(tar)) {
-        return Promise.reject('invalid tar')
+        return Promise.reject('invalid tar: must be a non-empty string')
     }
 
     //rep
@@ -472,14 +500,15 @@ async function copyFolder(v, ctx) {
     tar = rep(tar)
     Object.assign(ctx, { src, tar })
 
-    //check
-    if (!fsIsFolder(src)) {
+    //srcReal, 交給依賴元件之來源: 來源為連結者取其所指處
+    let srcReal = getSrcReal(src, 'folder')
+    if (srcReal === '') {
         return Promise.reject('invalid src: must be an existing folder')
     }
 
     //fsCopyFolder, 原生錯誤被改為固定詞彙時由funLog交出出錯處之相對路徑與原錯誤, 收入排錯行(回傳值不變)
     ctx.copyErrors = []
-    let r = fsCopyFolder(src, tar, { funLog: genCopyFunLog(ctx.copyErrors) })
+    let r = fsCopyFolder(srcReal, tar, { funLog: genCopyFunLog(ctx.copyErrors) })
 
     //check
     if (r.error) {
@@ -499,10 +528,10 @@ async function zipFolder(v, ctx) {
 
     //check
     if (!isestr(src)) {
-        return Promise.reject('invalid src')
+        return Promise.reject('invalid src: must be a non-empty string')
     }
     if (!isestr(tar)) {
-        return Promise.reject('invalid tar')
+        return Promise.reject('invalid tar: must be a non-empty string')
     }
 
     //pw, 於任何讀寫檔之前判定
@@ -516,8 +545,9 @@ async function zipFolder(v, ctx) {
     tar = rep(tar)
     Object.assign(ctx, { src, tar })
 
-    //check
-    if (!fsIsFolder(src)) {
+    //srcReal, 交給依賴元件之來源: 來源為連結者取其所指處
+    let srcReal = getSrcReal(src, 'folder')
+    if (srcReal === '') {
         return Promise.reject('invalid src: must be an existing folder')
     }
 
@@ -532,7 +562,7 @@ async function zipFolder(v, ctx) {
     }
 
     //zipFolder
-    let r = await m7z.zipFolder(src, tar, opt)
+    let r = await m7z.zipFolder(srcReal, tar, opt)
 
     //ck7z
     r = ck7z(r)
@@ -618,8 +648,8 @@ async function zipFolder(v, ctx) {
 
 async function readSetting(fpSetting) {
 
-    //check
-    if (!fsIsFile(fpSetting)) {
+    //check, 設定檔為連結者讀其所指之檔案
+    if (!fsIsFile(fpSetting, { followLink: true })) {
         return Promise.reject('input path is not file')
     }
 
@@ -648,11 +678,15 @@ async function readSetting(fpSetting) {
 /**
  * 檔案或資料夾備份
  *
- * 設定步驟(settings)給logFd者寫日誌; 錯誤日誌於原錯誤之後逐行附各失敗步驟之排錯資訊(step, src, tar, error, 清理之刪除失敗另有deleteErrors, 複製資料夾之系統錯誤另有copyErrors), 各步驟之pw以***取代
+ * 設定步驟(settings)給logFd者寫日誌; 錯誤日誌於原錯誤之後逐行附各失敗步驟與各警告之排錯資訊(step, src, tar, error, 清理之刪除失敗另有deleteErrors, 複製檔案與資料夾之系統錯誤另有copyErrors), 各步驟之pw以***取代
+ *
+ * 設定步驟之settings不是物件, logFd不是字串, 或path7zexe不是既有檔案者, 不中止備份(依序為忽略該設定步驟, 不寫日誌, 沿用原7-Zip執行檔), 於成功訊息陣列加入以'warning: '起首之固定訊息(不含路徑與輸入值); keepFiles步驟不依副檔名篩選, 給了fileType者同樣加入警告
+ *
+ * 各步驟之src, keepFiles步驟之資料夾, 以及設定檔本身可為連結(符號連結, junction), 皆以其所指處執行; 回傳訊息與錯誤日誌之src仍為所給之路徑
  *
  * @class
- * @param {Array|String} inp 輸入設定陣列或設定檔(JSON5)路徑字串。zipFile與zipFolder步驟之pw為壓縮密碼字串，未給(undefined、null)或空字串為不加密，給了而非字串者該步驟失敗且不產生壓縮檔
- * @returns {Promise} 回傳Promise，resolve回傳成功訊息，reject回傳固定錯誤訊息(不含路徑與輸入值)、帶code之Error(檔案系統錯誤)或7-Zip之輸出訊息(含路徑)
+ * @param {Array|String} inp 輸入設定陣列或設定檔(JSON5)路徑字串。zipFile與zipFolder步驟之pw為壓縮密碼字串，未給(undefined、null)或空字串為不加密，給了而非字串者該步驟失敗且不產生壓縮檔。keepFiles步驟之dayLimit為保留天數正整數，未給或無效者該步驟失敗且不刪除任何檔案
+ * @returns {Promise} 回傳Promise，resolve回傳成功訊息陣列(含警告)，reject回傳固定錯誤訊息(不含路徑與輸入值)、帶code之Error(檔案系統錯誤)或7-Zip之輸出訊息(含路徑)
  * @example
  * import fs from 'fs'
  * import w from 'wsemi'
@@ -703,8 +737,9 @@ async function WBackup(inp) {
     let logWhenSuccess = false
     let logWhenError = true
 
-    //本次呼叫之排錯資訊與密碼: diags為各失敗步驟之排錯行, ctx為目前步驟, snaps為各步驟之pw快照, pws為各步驟之密碼(供錯誤日誌遮罩)
+    //本次呼叫之排錯資訊與密碼: diags為各失敗步驟與各警告之排錯行, failed為有無失敗步驟(只有警告者不寫錯誤日誌), ctx為目前步驟, snaps為各步驟之pw快照, pws為各步驟之密碼(供錯誤日誌遮罩)
     let diags = []
+    let failed = false
     let ctx = null
     let snaps = new Map()
     let pws = []
@@ -739,6 +774,13 @@ async function WBackup(inp) {
         })
 
         let msg = []
+
+        //warn, 不中止備份而須使人知悉之設定問題: 固定訊息(不含路徑與輸入值)加入回傳之msg, 並記排錯行供錯誤日誌查看
+        let warn = (c) => {
+            msg.push(c)
+            diags.push(genDiag(ctx, c))
+        }
+
         try {
 
             //pmSeries, 需循序操作
@@ -751,28 +793,38 @@ async function WBackup(inp) {
                 let settings = get(v, 'settings', null)
                 if (settings !== null) {
 
-                    //logFd
-                    let _logFd = get(settings, 'logFd', null)
-                    if (isestr(_logFd)) {
-                        logFd = _logFd
+                    //check
+                    if (!isSettings(settings)) {
+                        warn('warning: invalid settings, ignored')
+                        return
+                    }
+
+                    //logFd, 空字串視同未給; 給了而非字串(或不可讀)者不寫日誌(含先前設定步驟所給者)並警告
+                    let _logFd = readKey(settings, 'logFd')
+                    if (isestr(_logFd.v)) {
+                        logFd = _logFd.v
+                    }
+                    else if (_logFd.s !== 'absent' &amp;&amp; _logFd.v !== '') {
+                        logFd = ''
+                        warn('warning: invalid settings.logFd, no log is written')
                     }
 
                     //logWhenSuccess
-                    let _logWhenSuccess = get(settings, 'logWhenSuccess', null)
-                    if (isbol(_logWhenSuccess)) {
-                        logWhenSuccess = _logWhenSuccess
+                    let _logWhenSuccess = readKey(settings, 'logWhenSuccess')
+                    if (isbol(_logWhenSuccess.v)) {
+                        logWhenSuccess = _logWhenSuccess.v
                     }
 
                     //logWhenError
-                    let _logWhenError = get(settings, 'logWhenError', null)
-                    if (isbol(_logWhenError)) {
-                        logWhenError = _logWhenError
+                    let _logWhenError = readKey(settings, 'logWhenError')
+                    if (isbol(_logWhenError.v)) {
+                        logWhenError = _logWhenError.v
                     }
 
-                    //path7zexe
-                    let _path7zexe = get(settings, 'path7zexe', null)
-                    if (fsIsFile(_path7zexe)) {
-                        m7z.setProg(_path7zexe)
+                    //path7zexe, 由setProg判定(須為既有檔案, 可為連結); 不接受者沿用原執行檔並警告, 不中止備份. 不可讀者不得以undefined呼叫setProg(會重設為預設)
+                    let _path7zexe = readKey(settings, 'path7zexe')
+                    if (_path7zexe.s === 'unreadable' || (_path7zexe.s === 'given' &amp;&amp; m7z.setProg(_path7zexe.v).error)) {
+                        warn('warning: settings.path7zexe is not an existing file, using the default 7-Zip')
                     }
 
                     return
@@ -796,10 +848,17 @@ async function WBackup(inp) {
                     // r = await keepFiles(v)
                     let fdSrc = get(v, 'src', null)
                     ctx.src = fdSrc
-                    let dayLimit = get(v, 'dayLimit', null)
-                    let format = get(v, 'format', null)
+                    if (readKey(v, 'fileType').s !== 'absent') {
+                        warn('warning: keepFiles does not filter by fileType') //照副檔名以外之條件清理, 於清理前告知
+                    }
+                    let dayLimit = readKey(v, 'dayLimit').v //不可讀者為undefined, 由keepFilesCore以固定訊息拒絕
+                    let opt = {
+                        get format() { //延後至keepFilesCore讀取: 讀取拋錯者由其以固定訊息拒絕, 不當成未給
+                            return get(v, 'format', null)
+                        },
+                    }
                     ctx.deleteErrors = []
-                    r = await keepFilesCore(fdSrc, dayLimit, { format }, ctx.deleteErrors)
+                    r = await keepFilesCore(fdSrc, dayLimit, opt, ctx.deleteErrors)
                 }
                 else if (func === 'copyFile') {
                     r = await copyFile(v, ctx)
@@ -810,6 +869,7 @@ async function WBackup(inp) {
                 else {
                     msg.push('error: invalid func') //不帶func之值
                     diags.push(genDiag(ctx, 'error: invalid func'))
+                    failed = true
                     return
                 }
                 msg.push(`${func} ${r}`)
@@ -903,7 +963,7 @@ async function WBackup(inp) {
             if (logWhenSuccess) {
                 logMsg('success', [msg])
             }
-            if (logWhenError &amp;&amp; diags.length > 0) { //清單中有不認得之func者呼叫仍resolve, 排錯行寫入錯誤日誌
+            if (logWhenError &amp;&amp; failed) { //清單中有不認得之func者呼叫仍resolve, 排錯行(含警告)寫入錯誤日誌
                 logMsg('error', [], diags)
             }
             pm.resolve(msg)
@@ -911,7 +971,7 @@ async function WBackup(inp) {
         .catch((err) => {
             //console.log('catch', err)
             if (logWhenError) {
-                logMsg('error', [err], diags) //日誌保留原錯誤(可含路徑)供排查, 其後附各失敗步驟之排錯行
+                logMsg('error', [err], diags) //日誌保留原錯誤(可含路徑)供排查, 其後附各失敗步驟與各警告之排錯行
             }
             pm.reject(toFixedErr(err)) //回傳值不帶路徑
         })
@@ -935,7 +995,7 @@ export default WBackup
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Mon Dec 21 2026 09:11:29 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Wed Dec 23 2026 20:02:16 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>
