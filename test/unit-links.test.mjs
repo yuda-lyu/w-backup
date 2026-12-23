@@ -229,7 +229,7 @@ describe('unit-links', function() {
         }
         //所指為檔案之連結照用
         let fp = path.join(o.fd, 's.lnk')
-        fs.writeFileSync(fp, '[]', 'utf8')
+        fs.writeFileSync(fp, '[{ settings: {} }]', 'utf8')
         let r = await asLink(fp, fp, () => settle(() => WBackup(fp)))
         assert.strictEqual(r.ok, true, String(r.value))
     })

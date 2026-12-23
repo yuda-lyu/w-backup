@@ -6,10 +6,10 @@
 
 | 功能 | 狀態 | 規則帳本 | 測試 |
 |---|---|---|---|
-| 備份函式庫(`src/WBackup.mjs`):依設定檔(JSON5 陣列)依序執行 zipFile、zipFolder、unzip、keepFiles、copyFile、copyFolder;`{today}`、`{yesterday}` 等日期樣板;設定檔格式見 `setting-zip.json`、`setting-7z.json` | 已完成:2026-12-09 修 `level` 含 0、日誌寫入失敗不影響落定、日誌設定限本次呼叫、`src`/`tar` 入口檢查;同日(8c8a50f,1.0.104;`dist/` 已於其後之 946ccab、a804059 重建)`pw` 非字串即拒絕、回傳之錯誤不帶路徑(`src/toFixedErr.mjs`)、錯誤日誌另記各失敗步驟之排錯行(密碼遮蔽);`copyFolder` 之系統錯誤於排錯行另記 `copyErrors`(出錯處之相對路徑與原錯誤,經 wsemi `fsCopyFolder` 之 `funLog`,`src/genCopyFunLog.mjs`;第 1043 項);晚於 1.0.117(第 1498 項):來源與設定檔可為連結(`src/getSrcReal.mjs`)、`copyFile` 改用 wsemi `fsCopyFile`(同記 `copyErrors`)、設定步驟之無效值(`settings`、`logFd`、`path7zexe`)與 `keepFiles` 之 `fileType` 於回傳清單加警告 | R8~R14、R16 | `test/unit-WBackup-log.test.mjs`(L01~L13)、`test/unit-WBackup-params.test.mjs`(P01~P05)、`test/unit-WBackup-pw.test.mjs`(W01~W10、Z01~Z03)、`test/unit-WBackup-errors.test.mjs`(E01~E14)、`test/unit-WBackup-faillog.test.mjs`(F01~F30)、`test/unit-genCopyFunLog.test.mjs`(G01~G05)、`test/unit-WBackup-settings.test.mjs`(T01~T12、Z01)、`test/unit-WBackup-copyFile.test.mjs`(Y01~Y07)、`test/unit-links.test.mjs`(L01~L16、G01、Z01);`test/all.test.mjs`(占位) |
+| 備份函式庫(`src/WBackup.mjs`):依設定檔(JSON5 陣列)依序執行 zipFile、zipFolder、unzip、keepFiles、copyFile、copyFolder;`{today}`、`{yesterday}` 等日期樣板;設定檔格式見 `setting-zip.json`、`setting-7z.json` | 已完成:2026-12-09 修 `level` 含 0、日誌寫入失敗不影響落定、日誌設定限本次呼叫、`src`/`tar` 入口檢查;同日(8c8a50f,1.0.104;`dist/` 已於其後之 946ccab、a804059 重建)`pw` 非字串即拒絕、回傳之錯誤不帶路徑(`src/toFixedErr.mjs`)、錯誤日誌另記各失敗步驟之排錯行(密碼遮蔽);`copyFolder` 之系統錯誤於排錯行另記 `copyErrors`(出錯處之相對路徑與原錯誤,經 wsemi `fsCopyFolder` 之 `funLog`,`src/genCopyFunLog.mjs`;第 1043 項);晚於 1.0.117(第 1498 項):來源與設定檔可為連結(`src/getSrcReal.mjs`)、`copyFile` 改用 wsemi `fsCopyFile`(同記 `copyErrors`)、設定步驟之無效值(`settings`、`logFd`、`path7zexe`)與 `keepFiles` 之 `fileType` 於回傳清單加警告;晚於 1.0.118:執行前先檢查全部步驟(`src/checkSteps.mjs`),根節點不是非空陣列(設定檔與直接傳入同)、步驟不是一般物件、`func` 不認得或漏給、出現未宣告之鍵者整次拒絕,一步都不執行,錯誤日誌寫明第幾步與鍵名 | R8~R14、R16、R17 | `test/unit-WBackup-check.test.mjs`(V01~V09)、`test/unit-WBackup-log.test.mjs`(L01~L13)、`test/unit-WBackup-params.test.mjs`(P01~P05)、`test/unit-WBackup-pw.test.mjs`(W01~W10、Z01~Z03)、`test/unit-WBackup-errors.test.mjs`(E01~E14)、`test/unit-WBackup-faillog.test.mjs`(F01~F30)、`test/unit-genCopyFunLog.test.mjs`(G01~G05)、`test/unit-WBackup-settings.test.mjs`(T01~T12、Z01)、`test/unit-WBackup-copyFile.test.mjs`(Y01~Y07)、`test/unit-links.test.mjs`(L01~L16、G01、Z01);`test/all.test.mjs`(占位) |
 | 保留清理(`src/keepFiles.mjs`):只處理 `fdSrc` 第 1 層之檔案;只刪檔名完全符合 `format`、日期有效且逾 `dayLimit` 天者,子資料夾內之檔不動;呼叫 wsemi 列舉函數時明給 `{ levelLimit: 1 }`(wsemi 1.9.80 起未給即窮舉) | 已完成:2026-12-09 改為依 `format` 嚴格解析(修非日期檔名被刪);2026-11-26 遷移 wsemi 1.9.80(`package.json` 之 `wsemi` 下限 `^1.9.80`);晚於 1.0.117:`dayLimit` 只收正整數、`opt` 只收一般物件、`funParseFileName` 須為函數,給了而無效即拒絕;清理對象為連結者清理其所指處 | R5、R6、R16 | `test/unit-keepFiles.test.mjs`(S01~S06)、`test/unit-keepFiles-format.test.mjs`(K01~K20)、`test/unit-keep-params.test.mjs`(D01~D05、O01~O08、R01~R02、K01~K04)、`test/unit-links.test.mjs` |
 | 資料夾每日備份(`src/backupFolder.mjs`):壓縮為 `<pre><昨日YYYYMMDD>.7z` 後清理過期備份(只認 `pre` 起首者) | 已完成:2026-12-09 修 `pre` 空白時過期檔永不刪、`level` 含 0;同日(8c8a50f,1.0.104)`pw` 非字串即拒絕、來源不是資料夾即 reject、原生錯誤改固定詞彙、`fdTar` 非非空字串即 reject;晚於 1.0.117:`dayLimit`、`pre` 給了而無效即 reject,`fdTar` 建立失敗即 reject `failed to create fdTar` 而不壓縮,`fdSrc`、`fdTar` 可為連結 | R6~R8、R11~R13、R16 | `test/unit-backupFolder.test.mjs`(B01~B11)、`test/unit-WBackup-pw.test.mjs`(W07~W09)、`test/unit-WBackup-errors.test.mjs`(E04、E08、E09)、`test/unit-keep-params.test.mjs`、`test/unit-links.test.mjs` |
-| 命令列進入點(`src/compile.js`):第 1 個參數為設定檔路徑,缺參數印 `invalid file path for settings` | 已完成:2026-12-09(8c8a50f,1.0.104;`bin/wb.exe` 之修改時間與 a804059 之重建相同)呼叫失敗時 stderr 印訊息、離開碼 1 | R4、R15 | `test/api-cli.test.mjs`(C01~C08)、`test/api-compile-sea.test.mjs`(S3、S4) |
+| 命令列進入點(`src/compile.js`):第 1 個參數為設定檔路徑,全部步驟完成者離開碼 0,呼叫失敗(含整次拒絕)或缺設定檔路徑(`invalid file path for settings`)者離開碼 1,訊息印至 stderr | 已完成:2026-12-09(8c8a50f,1.0.104;`bin/wb.exe` 之修改時間與 a804059 之重建相同)呼叫失敗時 stderr 印訊息、離開碼 1;晚於 1.0.118:缺設定檔路徑與執行前檢查不合者亦為離開碼 1 | R4、R15、R17 | `test/api-cli.test.mjs`(C01~C09)、`test/api-compile-sea.test.mjs`(S3、S4) |
 | 單一執行檔 `bin/wb.exe`(Node 內建 SEA + `postject`;`toolg/compileBySea.mjs`):不依賴 `pkg` | 已完成並驗證:與以 `node` 執行 `src/compile.js` 之備份結果相同(zip、7z) | R1、R2、R3 | `test/unit-no-pkg.test.mjs`、`test/api-compile-sea.test.mjs` |
 
 ## 打包現況
@@ -21,8 +21,8 @@
 ## 已知缺口與待辦
 
 - 回傳之固定訊息不指出是哪一個步驟、哪一個路徑(2026-12-09 裁示維持);排錯看 `logFd` 之錯誤日誌(R14)。
-- 錯誤日誌之限制(R14):`copyFile`、`copyFolder` 之原生錯誤由 wsemi 先改固定詞彙,排錯行之 `copyErrors` 有出錯處之相對路徑、`code` 與訊息,訊息內之路徑為 `***`(wsemi 遮罩;絕對路徑由 `src`／`tar` 與 `rel` 推得);讀設定檔失敗、輸入型別不符(此時尚無 `logFd`)與 `backupFolder` 不寫日誌;很短之密碼會使日誌字串值內其他相同字元一併遮蔽(鍵與結構不受影響);`pw` 為可偵測之 Proxy 者整份日誌之字串值皆為 `***`(fail-closed);布林型之 `pw` 不遮蔽;同秒同類別之兩份日誌互相覆寫之既有限制(下方),因不認得之 `func` 亦寫錯誤日誌而略增發生機會。
-- 指令列缺設定檔路徑時印 `invalid file path for settings`、離開碼 0;不認得之 `func` 呼叫仍 resolve、離開碼 0(`api-compile-sea` S3、`api-cli` C07 釘住現況)。
+- 錯誤日誌之限制(R14):`copyFile`、`copyFolder` 之原生錯誤由 wsemi 先改固定詞彙,排錯行之 `copyErrors` 有出錯處之相對路徑、`code` 與訊息,訊息內之路徑為 `***`(wsemi 遮罩;絕對路徑由 `src`／`tar` 與 `rel` 推得);讀設定檔失敗、輸入型別不符(此時尚無 `logFd`)與 `backupFolder` 不寫日誌;很短之密碼會使日誌字串值內其他相同字元一併遮蔽(鍵與結構不受影響);`pw` 為可偵測之 Proxy 者整份日誌之字串值皆為 `***`(fail-closed);布林型之 `pw` 不遮蔽。
+- 執行前檢查(R17)只看根節點、步驟型別、`func` 與鍵名:`src` 不存在、必給之鍵漏給、`dayLimit` 或 `pw` 無效者仍於執行到該步驟時才失敗,之前步驟(含 `keepFiles` 之刪除)已執行。
 - 7-Zip 執行失敗者回其輸出(`code[N]:`,含路徑);2026-12-09 裁示維持。
 - 建置時 `postject` 印出 `warning: The signature seems corrupted!`:node.exe 之簽章因注入而失效,不影響執行(經驗 5);未做簽章移除。
 - 執行檔約 94 MB,為 `pkg` 版(約 38 MB)之 2.5 倍(內嵌完整 node);未做壓縮。
@@ -31,7 +31,7 @@
 - 壓縮密碼含 NUL 字元者通過型別檢查,於啟動 7-Zip 時才以 `invalid args[N]: must not contain a NUL character` 失敗(此時目標之上層資料夾已建立,無壓縮檔);未改。
 - 7-Zip 子程序無逾時:`path7zexe` 所指程式不結束時呼叫不落定;改以會印出引數之程式充作 `path7zexe` 者,其輸出內之密碼不遮蔽;皆未改(7-Zip 本身不印密碼)。
 - 來源之存在檢查(`src/getSrcReal.mjs`,底層為 wsemi `fsIsFile`、`fsIsFolder`)把查詢失敗(如權限不足)當成不存在,回 `invalid src: must be an existing …`;未改。
-- 設定之鍵名拼錯(如 `password`、`PW`)不提示,產出之壓縮檔未加密;`unzip` 步驟不收 `pw`,加密之壓縮檔無法以本套件解開;皆未改。
+- `unzip` 步驟不收 `pw`(給了即整次拒絕),加密之壓縮檔無法以本套件解開;皆未改。
 - `path7zexe` 沿用至下一次呼叫(w-zip 模組單例,R10 已知限制)。
 - `backupFolder` 之 `opt.format` 非 `YYYYMMDD` 時,本函數產出之檔不會被清理(R7 已知限制)。
 - `backupFolder` 之當日壓縮檔已存在時整段略過(含過期清理);未改。
@@ -41,9 +41,13 @@
 - 僅 POSIX 能建立之檔名案(K20、B09)與來源為檔案符號連結之案(L07;Windows 建立檔案符號連結需權限)於本機略過,只在 CI(ubuntu)執行,尚未跑過;檔案連結另有替身案(L08、L16)。
 - 來源為連結時,壓縮檔內最上層為所指處之名稱(w-zip 依所給路徑取名,無指定名稱之選項;2026-12-23 裁示維持)。
 - `level` 無效取 1、`logWhenSuccess`／`logWhenError` 非布林者沿用原值,皆不警告(不影響備份內容與刪除範圍);未改。
-- `dist/w-backup.umd.js` 已於最後一次 `src/` 改動(8c8a50f)之後重建(946ccab、a804059,1.0.106),含 `pw` 非字串即拒絕、固定錯誤訊息、排錯日誌(`deleteErrors`);`bin/wb.exe`(不入版控,由 `src/compile.js` 內嵌 `dist/` 建置)之修改時間與 a804059 之重建相同。`copyErrors`(第 1043 項)已在 1.0.117 之 `dist/` 內;晚於 1.0.117 之改動(第 1498 項)尚未進 `dist/` 與 `bin/wb.exe`,重建後才生效。`fdTar` 檢查在 `src/backupFolder.mjs`,不在 `dist/` 之打包範圍(打包入口 `src/WBackup.mjs` 未引用之)。`test/api-compile-sea.test.mjs` 以 `dist/` 之副本建置,驗不到未發布之函式庫改動。
+- `dist/w-backup.umd.js` 為 1.0.118 所建,含來源收連結、設定之警告等 1.0.118 以前之改動;`bin/wb.exe`(不入版控)由 `src/compile.js` 內嵌 `dist/` 建置。晚於 1.0.118 之改動(執行前檢查、指令列離開碼)尚未進 `dist/` 與 `bin/wb.exe`,重建後才生效。`fdTar` 檢查在 `src/backupFolder.mjs`,不在 `dist/` 之打包範圍(打包入口 `src/WBackup.mjs` 未引用之)。`test/api-compile-sea.test.mjs` 以 `dist/` 之副本建置,驗不到未發布之函式庫改動。
 
 ## 最近一次驗證
+
+- 2026-12-24,版本 1.0.118 之後,wsemi 1.9.125、w-zip 1.0.121、Node 26,Windows 11:執行前檢查全部步驟、步驟之鍵名為封閉集合、設定檔與直接傳入同一根節點檢查、指令列離開碼。
+  - 只跑受影響之測試檔(14 個,一次一個行程循序):`unit-WBackup-check` 9、`unit-WBackup-errors` 14、`unit-WBackup-params` 5、`unit-WBackup-faillog` 32、`unit-WBackup-settings` 15、`unit-WBackup-log` 13、`unit-WBackup-pw` 13、`unit-WBackup-copyFile` 7、`api-cli` 9、`unit-keep-params` 19、`unit-links` 17(略過 1)、`unit-keepFiles-format` 20(略過 1)、`api-compile-sea` 與 `unit-no-pkg` 合計 12,皆 0 失敗;略過者為 K20、L07。全套 `npm test` 尚未於此輪跑過。
+  - 手寫變異 39 項(`src/` 之複本)全數轉紅;修前紅以改前之 `src/` 與 README 取得:21 案紅;14 種輸入改前改後對照,有效設定之結果相同,不合者由續行或忽略改為整次拒絕。ESLint 於 `src`、`test` 0 問題。
 
 - 2026-12-23(bk1498),版本 1.0.117 之後,wsemi 1.9.123、w-zip 1.0.120、Node 26.15.1,Windows 11:決定刪除範圍之參數改為嚴格、來源與備份資料夾收連結、設定無效之警告、`copyFile` 改用 `fsCopyFile`(第 1498 項)。
   - 全套 `npm test` 於定稿後跑過(2026-12-23 18:14):193 passing、3 pending、0 failing;略過者為 K20、B09、L07(檔案之符號連結,本機未實測)。

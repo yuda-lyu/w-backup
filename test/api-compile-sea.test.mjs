@@ -8,8 +8,8 @@ import { spawnSync } from 'child_process'
 //需求來源: 使用端裁示「改node內建打包,移除pkg」, 並定:
 //  S1 以Node內建單一執行檔(SEA)產出 bin/wb.exe(toolg/compileBySea.mjs), 中間產物不殘留
 //  S2 產出之執行檔對使用者之行為不得改變: 同一份設定檔(setting-zip.json, setting-7z.json)與指令列參數, 備份結果與以node執行(src/compile.js)相同
-//  S3 無設定檔參數時印出 invalid file path for settings(src/compile.js 之檢查分支)
-//  S4 執行檔不於stderr多印SEA之實驗性警告(輸出與以node執行時相同)
+//  S3 無設定檔參數時離開碼1, stderr印出 invalid file path for settings(src/compile.js 之檢查分支)
+//  S4 執行檔不於stderr多印SEA之實驗性警告(stderr恰為上述訊息; 輸出與以node執行時相同)
 //以測試用副本(test/_tmp/compile-sea)並指定cwd執行toolg腳本, 不動套件根之bin/與dist/
 
 
@@ -155,11 +155,11 @@ describe('api-compile-sea', function() {
         assert.strict.equal(fs.existsSync(path.join(fd, 'bin/wb.exe')), false)
     })
 
-    it('S3 S4 無設定檔參數時印出 invalid file path for settings, 離開碼0, stderr為空', function() {
+    it('S3 S4 無設定檔參數時離開碼1, stderr恰為 invalid file path for settings', function() {
         let r = spawnSync(fpExe, [], { cwd: fdTmp, windowsHide: true, encoding: 'utf8', timeout: 60000 })
-        assert.strict.equal(r.status, 0)
-        assert.strict.equal(r.stdout.trim(), 'invalid file path for settings')
-        assert.strict.equal(r.stderr, '')
+        assert.strict.equal(r.status, 1)
+        assert.strict.equal(r.stdout, '')
+        assert.strict.equal(r.stderr.replace(/\r\n/g, '\n'), 'invalid file path for settings\n')
     })
 
     it('S2 setting-zip.json: 執行檔與以node執行之備份結果相同', function() {

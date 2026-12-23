@@ -15,9 +15,10 @@ let argv = process.argv
 //fpSetting
 let fpSetting = get(argv, 2, null)
 
-//check
+//check, 缺設定檔路徑即沒有備份: 同為失敗, 訊息印至stderr, 離開碼1
 if (!fpSetting) {
-    console.log('invalid file path for settings')
+    console.error('invalid file path for settings')
+    process.exitCode = 1
 }
 else {
     wb(fpSetting)

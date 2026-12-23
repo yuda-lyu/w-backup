@@ -6,7 +6,7 @@ import WBackup from '../src/WBackup.mjs'
 
 
 //需求來源: 規則帳本 R14. 失敗時之錯誤日誌另記一行排錯資訊(步驟名, src, tar, 原始錯誤), 不含pw; 回傳值照舊(固定詞彙, 不帶路徑與輸入值)
-//錯誤日誌之格式: 原有之錯誤JSON(清單中不認得之func者無此段), 其後每個失敗步驟一行JSON
+//錯誤日誌之格式: 原有之錯誤JSON, 其後每個失敗步驟一行JSON
 //皆不需7-Zip: 7z失敗以替換m7z函數模擬
 
 
@@ -51,11 +51,23 @@ async function run(inp) {
 }
 
 
-//runStep, 以獨立之logFd執行單一步驟
-async function runStep(o, key, step) {
+//runStep, 以獨立之logFd執行單一步驟, 其後可接其他步驟
+async function runStep(o, key, step, rest = []) {
     let logFd = path.join(o.fd, `log-${key}`)
-    let r = await run([{ settings: { logFd } }, step])
+    let r = await run([{ settings: { logFd } }, step, ...rest])
     return { r, logFd }
+}
+
+
+//pwOf, 收pw之步驟給PW; 其餘步驟不收該鍵, 由later使PW列入遮罩清單
+function pwOf(func) {
+    return func === 'zipFile' || func === 'zipFolder' ? { pw: PW } : {}
+}
+
+
+//later, 接在失敗步驟之後而不會執行到之壓縮步驟, 帶密碼PW(遮罩清單含全部步驟之pw)
+function later(o) {
+    return [{ func: 'zipFile', src: o.fpSrc, tar: path.join(o.fdTar, 'later.7z'), pw: PW }]
 }
 
 
@@ -83,7 +95,7 @@ function checkLog(logFd, expected, label) {
 
 //checkFixed, 回傳固定字串之失敗: 回傳值逐字, 日誌原有內容為該字串之JSON, 排錯行之原始錯誤為該字串
 async function checkFixed(o, key, step, msg, expected) {
-    let { r, logFd } = await runStep(o, key, step)
+    let { r, logFd } = await runStep(o, key, step, later(o))
     assert.deepStrictEqual(r, { ok: false, value: msg }, key)
     let { d, head } = checkLog(logFd, expected, key)
     assert.strictEqual(head, JSON.stringify(msg), `${key}: 原有日誌內容不變`)
@@ -93,7 +105,7 @@ async function checkFixed(o, key, step, msg, expected) {
 
 //checkNative, 回傳固定詞彙加錯誤碼之失敗: 日誌排錯行含原生錯誤之code與訊息(含路徑)
 async function checkNative(o, key, step, expected) {
-    let { r, logFd } = await runStep(o, key, step)
+    let { r, logFd } = await runStep(o, key, step, later(o))
     assert.strictEqual(r.ok, false, key)
     assert.ok(r.value instanceof Error, key)
     assert.strictEqual(r.value.message, `operation failed (code ${r.value.code})`, key)
@@ -126,7 +138,7 @@ let out7zMasked = `code[2]:\nERROR: cannot open file\ncommand: 7z a x.7z -p*** -
 
 //check7z, 7z之輸出照舊原樣回傳, 日誌兩段皆遮罩密碼
 async function check7z(o, name, step, expected) {
-    let { r, logFd } = await with7z(name, () => Promise.reject(out7z), () => runStep(o, '7z', step))
+    let { r, logFd } = await with7z(name, () => Promise.reject(out7z), () => runStep(o, '7z', step, later(o)))
     assert.deepStrictEqual(r, { ok: false, value: out7z }, `${name}: 回傳值不變`)
     let { d, head } = checkLog(logFd, expected, name)
     assert.strictEqual(head, JSON.stringify(out7zMasked), `${name}: 原有日誌內容亦遮罩`)
@@ -137,8 +149,8 @@ async function check7z(o, name, step, expected) {
 //checkParams, 各步驟共有之src, tar檢查
 async function checkParams(o, func) {
     let tar = path.join(o.fdTar, 'x.7z')
-    await checkFixed(o, 'badsrc', { func, src: 5, tar, pw: PW }, 'invalid src: must be a non-empty string', { step: func, src: '5', tar })
-    await checkFixed(o, 'badtar', { func, src: o.fpSrc, tar: '', pw: PW }, 'invalid tar: must be a non-empty string', { step: func, src: o.fpSrc, tar: '' })
+    await checkFixed(o, 'badsrc', { func, src: 5, tar, ...pwOf(func) }, 'invalid src: must be a non-empty string', { step: func, src: '5', tar })
+    await checkFixed(o, 'badtar', { func, src: o.fpSrc, tar: '', ...pwOf(func) }, 'invalid tar: must be a non-empty string', { step: func, src: o.fpSrc, tar: '' })
 }
 
 
@@ -178,18 +190,18 @@ describe('unit-WBackup-faillog', function() {
         let func = 'unzip'
         await checkParams(o, func)
         let tar = path.join(o.fdTar, 'out')
-        await checkFixed(o, 'nofile', { func, src: o.none, tar, pw: PW }, msgFile, { step: func, src: o.none, tar })
+        await checkFixed(o, 'nofile', { func, src: o.none, tar }, msgFile, { step: func, src: o.none, tar })
 
         //w-zip把原生錯誤轉為字串者: 回固定字串, 日誌留原字串
         let tarBad = path.join(o.fpSrc, 'sub', 'out')
-        let { r, logFd } = await runStep(o, 'native', { func, src: o.fpSrc, tar: tarBad, pw: PW })
+        let { r, logFd } = await runStep(o, 'native', { func, src: o.fpSrc, tar: tarBad })
         let code = codeUnderFile(o.fpSrc)
         assert.ok(code !== '')
         assert.deepStrictEqual(r, { ok: false, value: `operation failed (code ${code})` })
         let { d } = checkLog(logFd, { step: func, src: o.fpSrc, tar: tarBad }, 'native')
         assert.ok(d.error.startsWith(`Error: ${code}: `), d.error)
 
-        await check7z(o, 'unzip', { func, src: o.fpSrc, tar, pw: PW }, { step: func, src: o.fpSrc, tar })
+        await check7z(o, 'unzip', { func, src: o.fpSrc, tar }, { step: func, src: o.fpSrc, tar })
     })
 
     it('F02 copyFile之失敗: 日誌含步驟名, src, tar(日期樣板置換後)與原始錯誤, 路徑內之密碼遮罩', async function() {
@@ -197,11 +209,11 @@ describe('unit-WBackup-faillog', function() {
         let func = 'copyFile'
         await checkParams(o, func)
         let tar = path.join(o.fdTar, 'x.txt')
-        await checkFixed(o, 'nofile', { func, src: o.none, tar, pw: PW }, msgFile, { step: func, src: o.none, tar })
+        await checkFixed(o, 'nofile', { func, src: o.none, tar }, msgFile, { step: func, src: o.none, tar })
 
         let tarBad = path.join(o.fpSrc, 'sub', `{today}_${PW}.txt`)
         let code = codeUnderFile(o.fpSrc)
-        let { r, logFd } = await runStep(o, 'native', { func, src: o.fpSrc, tar: tarBad, pw: PW })
+        let { r, logFd } = await runStep(o, 'native', { func, src: o.fpSrc, tar: tarBad }, later(o))
         assert.strictEqual(r.value.message, `operation failed (code ${code})`)
         let c = readLog(logFd, 'native')
         assert.ok(!c.includes(PW), '日誌不得含pw')
@@ -240,12 +252,12 @@ describe('unit-WBackup-faillog', function() {
         let func = 'copyFolder'
         await checkParams(o, func)
         let tar = path.join(o.fdTar, 'out')
-        await checkFixed(o, 'nofolder', { func, src: o.none, tar, pw: PW }, msgFolder, { step: func, src: o.none, tar })
+        await checkFixed(o, 'nofolder', { func, src: o.none, tar }, msgFolder, { step: func, src: o.none, tar })
         let fpBlock = path.join(o.fd, 'block.txt') //須在來源之外
         fs.writeFileSync(fpBlock, 'x', 'utf8')
         let tarBad = path.join(fpBlock, 'sub')
         //wsemi之fsCopyFolder回傳之原生錯誤已改固定詞彙加錯誤碼(不含路徑與原訊息); 出錯處與原錯誤由其funLog交出, 記於copyErrors(另見F29)
-        let { r, logFd } = await runStep(o, 'native', { func, src: o.fdSrc, tar: tarBad, pw: PW })
+        let { r, logFd } = await runStep(o, 'native', { func, src: o.fdSrc, tar: tarBad }, later(o))
         assert.strictEqual(r.value.message, `operation failed (code ${r.value.code})`)
         let { d } = checkLog(logFd, { step: func, src: o.fdSrc, tar: tarBad }, 'native')
         assert.deepStrictEqual(d.error, { code: r.value.code, message: r.value.message })
@@ -268,11 +280,11 @@ describe('unit-WBackup-faillog', function() {
         let o = mk('f06')
         let func = 'keepFiles'
         let tar = null
-        await checkFixed(o, 'badsrc', { func, src: '', dayLimit: 30, pw: PW }, 'invalid src: must be a non-empty string', { step: func, src: '', tar })
-        await checkFixed(o, 'nofolder', { func, src: o.none, dayLimit: 30, pw: PW }, msgFolder, { step: func, src: o.none, tar })
-        await checkFixed(o, 'day', { func, src: o.fdSrc, dayLimit: 0, pw: PW }, 'invalid dayLimit: must be a positive integer', { step: func, src: o.fdSrc, tar })
-        await checkFixed(o, 'format', { func, src: o.fdSrc, dayLimit: 30, format: 'YYYY', pw: PW }, 'invalid format: only YYYY or YY, MM and DD (each exactly once) with non-alphanumeric separators', { step: func, src: o.fdSrc, tar })
-        await checkFixed(o, 'fnt', { func, src: o.fdSrc, dayLimit: 30, pw: PW }, 'invalid fnt[data]', { step: func, src: o.fdSrc, tar })
+        await checkFixed(o, 'badsrc', { func, src: '', dayLimit: 30 }, 'invalid src: must be a non-empty string', { step: func, src: '', tar })
+        await checkFixed(o, 'nofolder', { func, src: o.none, dayLimit: 30 }, msgFolder, { step: func, src: o.none, tar })
+        await checkFixed(o, 'day', { func, src: o.fdSrc, dayLimit: 0 }, 'invalid dayLimit: must be a positive integer', { step: func, src: o.fdSrc, tar })
+        await checkFixed(o, 'format', { func, src: o.fdSrc, dayLimit: 30, format: 'YYYY' }, 'invalid format: only YYYY or YY, MM and DD (each exactly once) with non-alphanumeric separators', { step: func, src: o.fdSrc, tar })
+        await checkFixed(o, 'fnt', { func, src: o.fdSrc, dayLimit: 30 }, 'invalid fnt[data]', { step: func, src: o.fdSrc, tar })
         let d = JSON.parse(readLog(path.join(o.fd, 'log-fnt'), 'fnt').split('\n').pop())
         assert.ok(!('deleteErrors' in d), '無刪除失敗者不列deleteErrors')
     })
@@ -296,7 +308,7 @@ describe('unit-WBackup-faillog', function() {
         let r
         let logFd
         try {
-            ({ r, logFd } = await runStep(o, 'del', { func: 'keepFiles', src, dayLimit: 30, pw: PW }))
+            ({ r, logFd } = await runStep(o, 'del', { func: 'keepFiles', src, dayLimit: 30 }, later(o)))
         }
         finally {
             fs.unlinkSync = unlinkSync
@@ -315,7 +327,7 @@ describe('unit-WBackup-faillog', function() {
         assert.deepStrictEqual(fs.readdirSync(o.fdTar).sort(), ['20200101.7z', '20200103.7z'], '其餘逾期檔照常刪除')
     })
 
-    it('F08 不認得之func: 回傳清單照舊, 錯誤日誌逐步記一行; logWhenSuccess之成功日誌內容不變', async function() {
+    it('F08 不認得之func: 整次拒絕, 錯誤日誌逐步記一行並寫明第幾步; 不寫成功日誌', async function() {
         let o = mk('f08')
         let logFd = path.join(o.fd, 'log')
         let r = await run([
@@ -324,31 +336,30 @@ describe('unit-WBackup-faillog', function() {
             { func: PW },
             { src: o.fpSrc },
         ])
-        assert.strictEqual(r.ok, true)
-        assert.deepStrictEqual(r.value.slice(0, 3), ['error: invalid func', 'error: invalid func', 'error: invalid func'])
-        let names = fs.readdirSync(logFd).sort()
-        assert.strictEqual(names.length, 2, names.join(', '))
-        let cErr = fs.readFileSync(path.join(logFd, names[0]), 'utf8')
-        assert.ok(names[0].startsWith('error-'), names[0])
+        assert.deepStrictEqual(r, { ok: false, value: 'invalid func' })
+        let cErr = readLog(logFd, 'f08') //唯一之日誌即錯誤日誌
         assert.ok(!cErr.includes(PW), '日誌不得含pw')
         assert.deepStrictEqual(cErr.split('\n').map((l) => JSON.parse(l)), [
-            { step: 'nope', src: 'a', tar: 'b', error: 'error: invalid func' },
-            { step: '***', src: null, tar: null, error: 'error: invalid func' },
-            { step: null, src: o.fpSrc, tar: null, error: 'error: invalid func' },
+            'invalid func',
+            { step: 'nope', src: 'a', tar: 'b', error: 'invalid func', stepNo: 2 },
+            { step: '***', src: null, tar: null, error: 'invalid func', stepNo: 3 },
+            { step: null, src: o.fpSrc, tar: null, error: 'invalid func', stepNo: 4 },
         ])
-        assert.strictEqual(fs.readFileSync(path.join(logFd, names[1]), 'utf8'), JSON.stringify(r.value, null, 2))
     })
 
-    it('F09 不認得之func之後步驟失敗: 同一錯誤日誌依序含各步驟之排錯行', async function() {
+    it('F09 不認得之func之後另有會失敗之步驟: 後者未執行, 錯誤日誌只列不合之步驟; 執行中失敗之排錯行無stepNo', async function() {
         let o = mk('f09')
         let logFd = path.join(o.fd, 'log')
         let tar = path.join(o.fdTar, 'x.txt')
         let r = await run([{ settings: { logFd } }, { func: 'nope' }, { func: 'copyFile', src: o.none, tar }])
-        assert.deepStrictEqual(r, { ok: false, value: msgFile })
-        let lines = readLog(logFd, 'f09').split('\n')
-        assert.strictEqual(lines[0], JSON.stringify(msgFile))
-        assert.deepStrictEqual(lines.slice(1).map((l) => JSON.parse(l)), [
-            { step: 'nope', src: null, tar: null, error: 'error: invalid func' },
+        assert.deepStrictEqual(r, { ok: false, value: 'invalid func' })
+        assert.deepStrictEqual(readLog(logFd, 'f09').split('\n').map((l) => JSON.parse(l)), [
+            'invalid func',
+            { step: 'nope', src: null, tar: null, error: 'invalid func', stepNo: 2 },
+        ])
+        let { logFd: logFd2 } = await runStep(o, 'run', { func: 'copyFile', src: o.none, tar })
+        assert.deepStrictEqual(readLog(logFd2, 'f09-2').split('\n').map((l) => JSON.parse(l)), [
+            msgFile,
             { step: 'copyFile', src: o.none, tar, error: msgFile },
         ])
     })
@@ -369,6 +380,7 @@ describe('unit-WBackup-faillog', function() {
         assert.ok(r.ok === false && r.value === thrown)
         let { d } = checkLog(logFd, { step: 'settings', src: null, tar: null }, 'f10')
         assert.deepStrictEqual(d.error, { message: 'boom ***' })
+        assert.strictEqual(d.stepNo, 2)
     })
 
     it('F11 設定檔內任一步驟之密碼(含特殊字元)皆不入錯誤日誌', async function() {
@@ -489,21 +501,55 @@ describe('unit-WBackup-faillog', function() {
         assert.ok(readLog(logFd2, 'deep').includes('deepest.7z'), '第4層以下不展開')
     })
 
-    it('F17 設定檔之根為物件(依其值逐一執行): 各步驟之密碼同樣遮罩', async function() {
+    it('F17 執行前檢查不合者(R17): 錯誤日誌寫明第幾步與鍵名, 不含該鍵之值(含路徑內出現者, 字串與數字, 巢狀), 鍵名不遮罩', async function() {
         let o = mk('f17')
-        let logFd = path.join(o.fd, 'log')
-        let fpSetting = path.join(o.fd, 's.json')
-        //length為0者, 依陣列判定時列舉不到任何項, 而逐步執行時走其各值
-        fs.writeFileSync(fpSetting, JSON.stringify({
-            length: 0,
-            a: { settings: { logFd } },
-            b: { func: 'copyFile', src: o.fpSrc, tar: path.join(o.fpSrc, 'sub', `${PW}.txt`), pw: PW },
-        }), 'utf8')
-        let r = await run(fpSetting)
-        assert.strictEqual(r.value.code, codeUnderFile(o.fpSrc))
-        let c = readLog(logFd, 'f17')
-        assert.ok(!c.includes(PW), '日誌不得含pw')
-        assert.ok(c.includes('***.txt'))
+        let line = (logFd, key) => {
+            let c = readLog(logFd, key)
+            assert.ok(!c.includes(PW), `${key}: 日誌不得含未宣告之鍵之值`)
+            let lines = c.split('\n').map((l) => JSON.parse(l))
+            assert.strictEqual(lines[0], 'invalid key of step', key)
+            return lines.slice(1)
+        }
+        let step = { func: 'zipFile', src: o.fpSrc, tar: path.join(o.fdTar, `${PW}-x.7z`) }
+        for (let [key, kv, keys] of [
+            ['str', { password: PW }, ['password']],
+            ['nest', { opt: { a: [PW] } }, ['opt']],
+            ['multi', { PW: 1, pw: 'abc', Password: PW }, ['PW', 'Password']],
+        ]) {
+            let { r, logFd } = await runStep(o, key, { ...step, ...kv })
+            assert.deepStrictEqual(r, { ok: false, value: 'invalid key of step' }, key)
+            assert.deepStrictEqual(line(logFd, key).map((d) => [d.step, d.error, d.stepNo, d.keys, path.basename(d.tar)]), [['zipFile', 'invalid key of step', 2, keys, '***-x.7z']], key)
+        }
+
+        //值為數字者同; 值即鍵名之一部分者, 鍵名仍逐字
+        let { logFd } = await runStep(o, 'num', { func: 'copyFile', src: o.fpSrc, tar: path.join(o.fdTar, 'q778899.txt'), pass778899: 778899 })
+        let [d] = line(logFd, 'num')
+        assert.deepStrictEqual([d.tar, d.keys], [path.join(o.fdTar, 'q***.txt'), ['pass778899']])
+
+        //func不認得者無從核對鍵名, 其各步驟皆不收之鍵之值同樣不入日誌; 存取器不讀
+        let n = 0
+        let bad = { func: 'zipFlie', src: o.fpSrc, tar: path.join(o.fdTar, `${PW}.7z`), password: PW }
+        Object.defineProperty(bad, 'secret', {
+            enumerable: true,
+            get() {
+                n++
+                return 'x'
+            },
+        })
+        let { r, logFd: logFd2 } = await runStep(o, 'func', bad)
+        assert.deepStrictEqual(r, { ok: false, value: 'invalid func' })
+        let c = readLog(logFd2, 'func')
+        assert.ok(!c.includes(PW), '日誌不得含未宣告之鍵之值')
+        assert.ok(c.includes('***.7z'), c)
+        assert.strictEqual(n, 0)
+
+        //不是一般物件之步驟(字串, 陣列)不逐字列入遮罩, 其餘內容照常可讀
+        let { logFd: logFd3 } = await runStep(o, 'plain', 'abcdefghijklmnopqrstuvwxyz', [{ ...step, tar: path.join(o.fdTar, 'y.7z'), lvl: true }])
+        assert.deepStrictEqual(readLog(logFd3, 'plain').split('\n').map((l) => JSON.parse(l)), [
+            'invalid step: must be a plain object',
+            { step: null, src: null, tar: null, error: 'invalid step: must be a plain object', stepNo: 2 },
+            { step: 'zipFile', src: o.fpSrc, tar: path.join(o.fdTar, 'y.7z'), error: 'invalid key of step', stepNo: 3, keys: ['lvl'] },
+        ])
     })
 
     it('F13 無密碼者日誌內容不遮罩; logWhenError為false者不寫日誌', async function() {
@@ -516,27 +562,29 @@ describe('unit-WBackup-faillog', function() {
         assert.deepStrictEqual(d.error, { code, message: `operation failed (code ${code})` })
 
         let logFd2 = path.join(o.fd, 'log2')
-        let r2 = await run([{ settings: { logFd: logFd2, logWhenError: false } }, { func: 'nope' }, { func: 'copyFile', src: o.fpSrc, tar }])
+        let r2 = await run([{ settings: { logFd: logFd2, logWhenError: false } }, { func: 'copyFile', src: o.fpSrc, tar }])
         assert.strictEqual(r2.value.code, code)
         assert.ok(!fs.existsSync(logFd2))
         let r3 = await run([{ settings: { logFd: logFd2, logWhenError: false } }, { func: 'nope' }])
-        assert.strictEqual(r3.ok, true)
+        assert.deepStrictEqual(r3, { ok: false, value: 'invalid func' })
         assert.ok(!fs.existsSync(logFd2))
     })
 
-    it('F14 步驟之pw, src, tar各只讀一次: 判定、遮罩與排錯行用同一份讀得之值', async function() {
+    it('F14 步驟之func, pw, src, tar各只讀一次: 檢查、執行、遮罩與排錯行用同一份讀得之值', async function() {
         let o = mk('f14')
         let counts = {}
-        //mkStep, 各鍵為計次之存取器; pw第2次起回另一值
+        //mkStep, vals之各鍵為計次之存取器; func與pw第2次起回另一值
         let mkStep = (func, vals) => {
-            counts = { pw: 0, src: 0, tar: 0 }
-            let s = { func, dayLimit: vals.dayLimit }
-            for (let k of ['pw', 'src', 'tar']) {
+            vals = { func, ...vals }
+            counts = {}
+            let s = {}
+            for (let k of Object.keys(vals)) {
+                counts[k] = 0
                 Object.defineProperty(s, k, {
                     enumerable: true,
                     get() {
                         counts[k]++
-                        return k === 'pw' && counts.pw > 1 ? 'later-value' : vals[k]
+                        return (k === 'pw' || k === 'func') && counts[k] > 1 ? 'later-value' : vals[k]
                     },
                 })
             }
@@ -551,20 +599,22 @@ describe('unit-WBackup-faillog', function() {
         }, () => run([mkStep('zipFile', { src: o.fpSrc, tar, pw: '' })]))
         assert.strictEqual(r.ok, true)
         assert.strictEqual(used, '', '壓縮用之pw即第1次讀得者')
-        assert.deepStrictEqual(counts, { pw: 1, src: 1, tar: 1 })
+        assert.deepStrictEqual(counts, { func: 1, src: 1, tar: 1, pw: 1 })
 
         //於日期樣板置換前即失敗者, 排錯行不另讀src, tar
         for (let func of ['unzip', 'copyFile', 'zipFile', 'copyFolder', 'zipFolder']) {
-            let { r: r2, logFd } = await runStep(o, func, mkStep(func, { src: o.fpSrc, tar: '', pw: PW }))
+            let vals = { src: o.fpSrc, tar: '', ...pwOf(func) }
+            let { r: r2, logFd } = await runStep(o, func, mkStep(func, vals))
             assert.deepStrictEqual(r2, { ok: false, value: 'invalid tar: must be a non-empty string' }, func)
-            assert.deepStrictEqual(counts, { pw: 1, src: 1, tar: 1 }, func)
+            assert.deepStrictEqual(Object.keys(counts), ['func', ...Object.keys(vals)], func)
+            assert.deepStrictEqual([...new Set(Object.values(counts))], [1], func)
             checkLog(logFd, { step: func, src: o.fpSrc, tar: '' }, func)
         }
 
-        let { r: r3, logFd } = await runStep(o, 'keep', mkStep('keepFiles', { src: o.fdSrc, tar: 't', pw: PW, dayLimit: 0 }))
+        let { r: r3, logFd } = await runStep(o, 'keep', mkStep('keepFiles', { src: o.fdSrc, dayLimit: 0 }))
         assert.deepStrictEqual(r3, { ok: false, value: 'invalid dayLimit: must be a positive integer' })
-        assert.deepStrictEqual(counts, { pw: 1, src: 1, tar: 1 })
-        checkLog(logFd, { step: 'keepFiles', src: o.fdSrc, tar: 't' }, 'keep')
+        assert.deepStrictEqual(counts, { func: 1, src: 1, dayLimit: 1 })
+        checkLog(logFd, { step: 'keepFiles', src: o.fdSrc, tar: null }, 'keep')
     })
 
     it('F18 排錯資訊不因讀不到或無法轉字串之值而拋錯: 記為(unreadable)', async function() {
@@ -581,11 +631,11 @@ describe('unit-WBackup-faillog', function() {
                 throw new Error('boom')
             },
         })
-        assert.strictEqual(r.ok, true)
-        assert.deepStrictEqual(JSON.parse(readLog(logFd, 'get')), { step: 'nope', src: '(unreadable)', tar: '(unreadable)', error: 'error: invalid func' })
+        assert.deepStrictEqual(r, { ok: false, value: 'invalid func' })
+        assert.deepStrictEqual(JSON.parse(readLog(logFd, 'get').split('\n').pop()), { step: 'nope', src: '(unreadable)', tar: '(unreadable)', error: 'invalid func', stepNo: 2 })
 
         //無原型之物件無法轉字串
-        await checkFixed(o, 'nullproto', { func: 'copyFile', src: Object.create(null), tar: 't', pw: PW }, 'invalid src: must be a non-empty string', { step: 'copyFile', src: '(unreadable)', tar: 't' })
+        await checkFixed(o, 'nullproto', { func: 'copyFile', src: Object.create(null), tar: 't' }, 'invalid src: must be a non-empty string', { step: 'copyFile', src: '(unreadable)', tar: 't' })
     })
 
     it('F19 清理之刪除失敗恰一個: 排錯行仍列deleteErrors', async function() {
@@ -639,25 +689,55 @@ describe('unit-WBackup-faillog', function() {
         assert.ok(c.includes('finish at '), c)
     })
 
-    it('F22 僅一個步驟(其內含logFd與密碼)拋錯: 密碼仍遮罩', async function() {
+    it('F31 未宣告之鍵為他步驟可用之鍵(keepFiles給tar, 設定步驟給src與tar, copyFile給format): 其值不寫入日誌, src與tar欄記為***', async function() {
+        let o = mk('f28')
+        let last = async(key, step) => {
+            let { r, logFd } = await runStep(o, key, step)
+            assert.deepStrictEqual(r, { ok: false, value: 'invalid key of step' }, key)
+            let c = readLog(logFd, key)
+            assert.ok(!c.includes(PW), `${key}: ${c}`)
+            return JSON.parse(c.split('\n').pop())
+        }
+        assert.deepStrictEqual(await last('keep', { func: 'keepFiles', src: o.fdSrc, dayLimit: 30, tar: `${PW}-t` }), { step: 'keepFiles', src: o.fdSrc, tar: '***', error: 'invalid key of step', stepNo: 2, keys: ['tar'] })
+        assert.deepStrictEqual(await last('set', { settings: {}, src: PW, tar: `x${PW}` }), { step: 'settings', src: '***', tar: '***', error: 'invalid key of step', stepNo: 2, keys: ['src', 'tar'] })
+        assert.deepStrictEqual(await last('fmt', { func: 'copyFile', src: o.fpSrc, tar: path.join(o.fdTar, `${PW}.txt`), format: PW }), { step: 'copyFile', src: o.fpSrc, tar: path.join(o.fdTar, '***.txt'), error: 'invalid key of step', stepNo: 2, keys: ['format'] })
+    })
+
+    it('F32 未宣告之鍵之值少於4字元: 不列入遮罩, 固定訊息, 步驟名與路徑照常可讀; 4字元者照遮', async function() {
+        let o = mk('f29')
+        for (let [key, v, tar] of [['num', 1, 'a1b.7z'], ['one', 'e', 'e.7z'], ['three', 'abc', 'abc.7z'], ['four', 'abcd', '***.7z']]) {
+            let fp = path.join(o.fdTar, key === 'four' ? 'abcd.7z' : tar)
+            let { logFd } = await runStep(o, key, { func: 'zipFile', src: o.fpSrc, tar: fp, levle: v })
+            assert.deepStrictEqual(readLog(logFd, key).split('\n').map((l) => JSON.parse(l)), [
+                'invalid key of step',
+                { step: 'zipFile', src: o.fpSrc, tar: path.join(o.fdTar, tar), error: 'invalid key of step', stepNo: 2, keys: ['levle'] },
+            ], key)
+        }
+    })
+
+    it('F22 設定步驟拋錯, 或僅一個步驟(其內含logFd與密碼)而不合: 密碼仍遮罩', async function() {
         let o = mk('f22')
         let logFd = path.join(o.fd, 'log')
         let r = await with7z('setProg', () => {
             throw new Error(`boom ${PW}`)
-        }, () => run([{ pw: PW, settings: { logFd, path7zexe: 'x' } }]))
+        }, () => run([{ settings: { logFd, path7zexe: 'x' } }, ...later(o)]))
         assert.strictEqual(r.ok, false)
         let c = readLog(logFd, 'f22')
         assert.ok(!c.includes(PW), '日誌不得含pw')
         assert.ok(c.includes('boom ***'), c)
+
+        let logFd2 = path.join(o.fd, 'log2')
+        assert.deepStrictEqual(await run([{ settings: { logFd: logFd2 }, src: PW, pw: PW }]), { ok: false, value: 'invalid key of step' })
+        assert.deepStrictEqual(JSON.parse(readLog(logFd2, 'f22-2').split('\n').pop()), { step: 'settings', src: '***', tar: null, error: 'invalid key of step', stepNo: 1, keys: ['src', 'pw'] })
     })
 
     it('F23 遮罩只取代已知之密碼(路徑內之憑證樣式文字不變); 遮罩時原有錯誤段仍為縮排2格之格式化JSON', async function() {
         let o = mk('f23')
         let src = path.join(o.fd, 'password=hello.txt')
         let tar = path.join(o.fdTar, 'x.txt')
-        await checkFixed(o, 'cred', { func: 'copyFile', src, tar, pw: PW }, msgFile, { step: 'copyFile', src, tar })
+        await checkFixed(o, 'cred', { func: 'copyFile', src, tar }, msgFile, { step: 'copyFile', src, tar })
 
-        let { r, logFd } = await runStep(o, 'pretty', { func: 'copyFile', src: o.fpSrc, tar: path.join(o.fpSrc, 'sub', 'x.txt'), pw: PW })
+        let { r, logFd } = await runStep(o, 'pretty', { func: 'copyFile', src: o.fpSrc, tar: path.join(o.fpSrc, 'sub', 'x.txt') }, later(o))
         assert.strictEqual(r.value.code, codeUnderFile(o.fpSrc))
         let lines = readLog(logFd, 'pretty').split('\n')
         assert.strictEqual(lines[0], '{')
@@ -688,7 +768,7 @@ describe('unit-WBackup-faillog', function() {
         let o = mk('f26')
         let re = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
         for (let [func, msg] of [['unzip', msgFile], ['copyFile', msgFile], ['zipFile', msgFile], ['copyFolder', msgFolder], ['zipFolder', msgFolder]]) {
-            let { r, logFd } = await runStep(o, func, { func, src: `${o.none}-{today}`, tar: path.join(o.fdTar, `${func}-{yesterday}.out`), pw: PW })
+            let { r, logFd } = await runStep(o, func, { func, src: `${o.none}-{today}`, tar: path.join(o.fdTar, `${func}-{yesterday}.out`), ...pwOf(func) })
             assert.deepStrictEqual(r, { ok: false, value: msg }, func)
             let lines = readLog(logFd, func).split('\n')
             let d = JSON.parse(lines[lines.length - 1])
@@ -697,12 +777,12 @@ describe('unit-WBackup-faillog', function() {
         }
     })
 
-    it('F27 清單中僅一個不認得之func(其餘步驟皆成功): 仍寫出錯誤日誌', async function() {
+    it('F27 僅一個不認得之func: 錯誤日誌為固定訊息與該步驟之排錯行', async function() {
         let o = mk('f27')
         let logFd = path.join(o.fd, 'log')
         let r = await run([{ settings: { logFd } }, { func: 'nope', src: 'a', tar: 'b' }])
-        assert.strictEqual(r.ok, true)
-        assert.deepStrictEqual(JSON.parse(readLog(logFd, 'f27')), { step: 'nope', src: 'a', tar: 'b', error: 'error: invalid func' })
+        assert.deepStrictEqual(r, { ok: false, value: 'invalid func' })
+        assert.deepStrictEqual(readLog(logFd, 'f27').split('\n').map((l) => JSON.parse(l)), ['invalid func', { step: 'nope', src: 'a', tar: 'b', error: 'invalid func', stepNo: 2 }])
     })
 
     it('F28 刪除失敗之原生錯誤取不到訊息: 排錯行記為(unreadable), 清理照常繼續, 回傳值不變', async function() {
@@ -758,7 +838,7 @@ describe('unit-WBackup-faillog', function() {
         let logFd = path.join(o.fd, 'log')
         let r
         try {
-            r = await settle(WBackup([{ settings: { logFd } }, { func: 'copyFolder', src: o.fdSrc, tar: o.fdTar, pw: PW }]))
+            r = await settle(WBackup([{ settings: { logFd } }, { func: 'copyFolder', src: o.fdSrc, tar: o.fdTar }, ...later(o)]))
         }
         finally {
             Object.assign(console, saved)
@@ -793,7 +873,7 @@ describe('unit-WBackup-faillog', function() {
         let tarOk = path.join(o.fdTar, 'ok')
         let tarX = path.join(o.fdTar, 'x.txt')
         let logFd = path.join(o.fd, 'log-ok')
-        let r = await run([{ settings: { logFd } }, { func: 'copyFolder', src: o.fdSrc, tar: tarOk, pw: PW }, { func: 'copyFile', src: o.none, tar: tarX }])
+        let r = await run([{ settings: { logFd } }, { func: 'copyFolder', src: o.fdSrc, tar: tarOk }, { func: 'copyFile', src: o.none, tar: tarX }])
         assert.deepStrictEqual(r, { ok: false, value: msgFile })
         assert.strictEqual(fs.readFileSync(path.join(tarOk, 'data.txt'), 'utf8'), 'data-f30')
         let lines = readLog(logFd, 'ok').split('\n')
@@ -805,7 +885,7 @@ describe('unit-WBackup-faillog', function() {
             ['overlap', o.fdSrc, path.join(o.fdSrc, 'inner'), 'invalid fpTar: must not be the same as, inside, or contain fpSrc'],
             ['nofolder', o.none, path.join(o.fdTar, 'n'), msgFolder],
         ]) {
-            let { r, logFd } = await runStep(o, key, { func: 'copyFolder', src, tar, pw: PW })
+            let { r, logFd } = await runStep(o, key, { func: 'copyFolder', src, tar })
             assert.deepStrictEqual(r, { ok: false, value: msg }, key)
             let { d } = checkLog(logFd, { step: 'copyFolder', src, tar }, key)
             assert.deepStrictEqual(d, { step: 'copyFolder', src, tar, error: msg }, key)

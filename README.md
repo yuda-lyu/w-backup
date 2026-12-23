@@ -105,6 +105,27 @@ let msg = await WBackup([
 console.log(msg)
 ```
 
+### 各步驟可用之鍵
+
+輸入(設定陣列,或設定檔之內容)須為非空陣列,其每一項為一個步驟,須為一般物件.執行任何步驟之前,先檢查全部步驟;有任一項不合即整次失敗,**一步都不執行**,不壓縮,不複製,也不清理舊備份.
+
+| 步驟 | 必給 | 可選 |
+| --- | --- | --- |
+| 設定步驟 | `settings` | |
+| `zipFile` | `func`,`src`,`tar` | `level`,`pw` |
+| `zipFolder` | `func`,`src`,`tar` | `level`,`pw` |
+| `unzip` | `func`,`src`,`tar` | |
+| `copyFile` | `func`,`src`,`tar` | |
+| `copyFolder` | `func`,`src`,`tar` | |
+| `keepFiles` | `func`,`src`,`dayLimit` | `format`,`fileType`(不生效,只加警告) |
+
+- `func`為上表之步驟名,大小寫須相同.不認得或未給者以`invalid func`失敗.
+- 鍵名大小寫須相同,出現表列以外之鍵即以`invalid key of step`失敗,不論其值(含`null`,`undefined`).例如把`pw`寫成`password`,或在`unzip`步驟給`pw`.設定檔內要寫說明者,用JSON5之註解(`//`,`/* */`),不加自訂之鍵.
+- 給了`settings`(非`null`,`undefined`)者為設定步驟,不得同時給`func`;設定與備份須分成兩個步驟.
+- 訊息不指出是第幾步;給了`logFd`者(設定步驟寫在第幾步皆可),錯誤日誌寫明是第幾步與哪個鍵,見〈錯誤日誌〉.
+- 執行前只檢查上列各項.`src`不存在,`dayLimit`或`pw`無效等仍於執行到該步驟時才失敗,其後之步驟不執行,之前步驟之產出保留.
+- `settings`物件內可用之鍵:`logFd`,`logWhenSuccess`,`logWhenError`,`path7zexe`.出現其他鍵(例如把`logFd`寫成`logfd`)者該鍵不生效,備份照常執行並加入警告,見〈警告〉.
+
 ### 清理規則(`keepFiles`)
 
 `{ func: 'keepFiles', src, dayLimit, format }`只處理`src`第一層之檔案,子資料夾不處理.
@@ -134,6 +155,7 @@ console.log(msg)
 - `warning: settings.path7zexe is not an existing file, using the default 7-Zip`:`path7zexe`所指不是既有檔案(可為指向檔案之連結),該設定不採用,沿用原來之7-Zip(同一行程內先前未改指定者即預設路徑).
 - `warning: invalid settings.logFd, no log is written`:`logFd`給了而非字串,不寫日誌(同一次呼叫中先前設定步驟所給者亦不沿用).`logFd`為空字串者視同未給,不警告.
 - `warning: invalid settings, ignored`:`settings`給了而不是物件(例如字串或陣列),視為未給.
+- `warning: unknown key in settings, ignored`:`settings`內有表列以外之鍵,該鍵不生效.錯誤日誌之該行以`keys`列出鍵名.
 - `warning: keepFiles does not filter by fileType`:`keepFiles`步驟給了`fileType`,該鍵不生效.
 
 ### 來源為連結
@@ -152,6 +174,8 @@ console.log(msg)
 - `invalid src: must be an existing file`,`invalid src: must be an existing folder`:來源不是檔案,或不是資料夾.
 - `invalid dayLimit: must be a positive integer`,`invalid format: ...`,`invalid opt.format: must be a readable string`:`keepFiles`步驟之參數無效.
 - `invalid fpTar: must be a file path`,`invalid fpTar: must not contain a NUL character`,`invalid fpSrc: must be a file path`:`copyFile`之`tar`或`src`指不出檔名(以分隔字元結尾,`tar`末段為`.`或`..`)或含NUL字元.
+- `input is not a string for path of json file or not an array for settings`:輸入不是設定檔路徑,也不是非空陣列;設定檔之內容不是非空陣列者同.
+- `invalid step: must be a plain object`,`invalid func`,`invalid key of step`:執行前檢查不合,一步都未執行,見〈各步驟可用之鍵〉.
 - `operation failed (code 錯誤碼)`:檔案系統錯誤,例如`ENOENT`,`EACCES`;`unzip`步驟回字串,其餘回帶`code`屬性之`Error`.
 - `invalid inp: must be a valid JSON5 file (line 行, column 列)`:設定檔解析失敗.
 - `invalid pw: must be a string`:步驟之`pw`不是字串.
@@ -159,8 +183,6 @@ console.log(msg)
 - `failed to create fdTar`:`backupFolder`建立不了`fdTar`,為`Error`,系統錯誤者帶`code`屬性(`fdTar`本身為既有檔案者不帶);不壓縮.
 - `keepFiles(fdSrc, dayLimit, opt)`(以`w-backup/src/keepFiles.mjs`匯入)另有`invalid opt: must be a readable object`,`invalid opt.funParseFileName: must be a function`.
 - 7-Zip執行失敗者回7-Zip之輸出訊息(`code[離開碼]: ...`),其內含路徑.
-
-`func`不認得(含未給)之步驟不使整次呼叫失敗,回傳清單中該項為`error: invalid func`,其後之步驟照常.
 
 ### 錯誤日誌(`logFd`)
 
@@ -171,11 +193,13 @@ console.log(msg)
 - `error`:固定訊息,警告或7-Zip之輸出原文;系統錯誤為`{ code, message }`(原訊息含路徑).
 - `deleteErrors`:僅清理之刪除失敗者有,列各檔之完整路徑(資料夾為連結者為所指處之路徑),`code`與`message`.
 - `copyErrors`:僅`copyFile`,`copyFolder`之系統錯誤者有,列出錯處自來源起之相對路徑`rel`(以`/`串接;來源本身與`copyFile`為空字串;目標側為`tar`下之同一相對路徑),原錯誤之`code`與`message`(訊息內之路徑由依賴元件遮為`***`).
+- `stepNo`:僅執行前檢查不合者有,為第幾步(自1起).不合之步驟全部列出,各一行;此時設定步驟亦未執行,不列警告.
+- `keys`:僅`invalid key of step`與`warning: unknown key in settings, ignored`者有,為未宣告之鍵名;不含其值.`src`或`tar`本身即未宣告之鍵者,該欄為`***`.其值(4字元以上)出現於`src`,`tar`等處者亦以`***`取代.
 
 - 各步驟之`pw`於錯誤日誌之字串值中以`***`取代(含路徑與7-Zip輸出內出現者;`pw`為陣列或物件而被拒絕者,其內之字串與數字亦取代).密碼很短時,值內相同之字元亦被取代,JSON之鍵與結構不受影響.成功日誌不變.
 - `copyFile`,`copyFolder`之系統錯誤由依賴元件先改為固定詞彙才拋出,第一段只有`code`,`error`只有`code`與該訊息;出錯處與原錯誤見`copyErrors`,路徑見`src`,`tar`.
-- `func`不認得之步驟雖不使呼叫失敗,亦於錯誤日誌各記一行.只有警告而無失敗步驟者不寫錯誤日誌.
-- 設定檔讀不到或解析失敗,以及輸入型別不符者,尚未取得`logFd`,不寫日誌.`backupFolder`沒有日誌.
+- 只有警告而無失敗步驟者不寫錯誤日誌.
+- 設定檔讀不到或解析失敗,以及輸入或設定檔之內容不是非空陣列者,尚未取得`logFd`,不寫日誌.`backupFolder`沒有日誌.
 
 ## Build an executable file:
 You can use `./src/compile.js` and the built-in [single executable applications (SEA)](https://nodejs.org/api/single-executable-applications.html) of Node.js to compile `w-backup` into an executable file. Run `npm i` in the repository first, which installs `postject` (devDependency) to inject the SEA blob.
@@ -195,9 +219,29 @@ node toolg/compileBySea.mjs
 path/to/wb.exe path/to/setting.json
 ```
 
-離開碼(`node src/compile.js`相同):全部步驟完成為`0`,結果清單印至stdout;呼叫失敗(任一步驟失敗,或設定檔讀不到、解析失敗)為`1`,失敗訊息印至stderr,內容同函式庫回傳之訊息.未給設定檔路徑時印`invalid file path for settings`,離開碼為`0`;`func`不認得之步驟只列於結果清單,離開碼亦為`0`.
+離開碼(`node src/compile.js`相同):全部步驟完成為`0`,結果清單(含警告)印至stdout;呼叫失敗(執行前檢查不合,任一步驟失敗,或設定檔讀不到、解析失敗)為`1`,失敗訊息印至stderr,內容同函式庫回傳之訊息.未給設定檔路徑者亦為`1`,`invalid file path for settings`印至stderr.
 
 ## Breaking changes
+
+### All steps are checked before anything runs
+Applies to the release after 1.0.118.
+
+- **An unknown or missing `func` rejects the whole call**: **Before**: the step was skipped with `error: invalid func` in the resolved list, the steps after it still ran, and the command line exited with `0`. With a misspelled `func` followed by a `keepFiles` step, no new backup was made while the old ones were deleted. **After**: the call is rejected with `invalid func` and **no step runs**, including the steps before it.
+- **Unknown keys of a step are rejected**: **Before**: they were ignored without any notice, so `password` instead of `pw` made an archive **without encryption**. **After**: the call is rejected with `invalid key of step` and no step runs. The keys of each step are listed in 各步驟可用之鍵 above. This also applies to:
+
+| Step | Before | After |
+| --- | --- | --- |
+| a key used for notes, such as `desc` | ignored | rejected; use JSON5 comments in the settings file |
+| `pw` in `unzip`, `copyFile`, `copyFolder` or `keepFiles`; `level` in `unzip` | ignored | rejected |
+| `settings` and `func` in the same step | only `settings` was used, the backup of that step was not made | rejected; write two steps |
+| `settings: null` in a step that has `func` | treated as not given | rejected; leave the key out |
+
+- **The content of a settings file must be a non-empty array of plain objects**, the same as an array given directly. **Before**: `{}` and `[]` in a file resolved as if everything was done, and an object ran each of its values as a step. **After**: rejected with `input is not a string for path of json file or not an array for settings`. An item that is not a plain object (`null`, a string, an array, a class instance and so on) is rejected with `invalid step: must be a plain object`; a step with inherited keys must be copied to a plain object first. `[{}]` and `[null]` given directly were already rejected, and now have the messages of the check (`invalid func` and `invalid step: must be a plain object`).
+- **Check before upgrading**: archives made earlier by a step with a misspelled `pw` are not encrypted, and a schedule with a misspelled `func` has made no backup for that step.
+- **Command-line exit code** (`node src/compile.js`, `bin/wb.exe`): `1` for all of the above, and also when the path of the settings file is missing. **Before**: `0`. The message `invalid file path for settings` is now printed to stderr (it was stdout).
+- **Error log**: for a call rejected by this check, each invalid step has one line with `stepNo` (counted from 1) and, for unknown keys, `keys`. The first part is the returned message (before, there was no such part when only an unknown `func` was found). `logFd` is taken from the settings steps wherever they are in the list. No success log is written.
+- **Unknown keys in `settings`** (for example `logfd` instead of `logFd`): **Before**: ignored without any notice, so no log was written. **After**: the backup still runs, and the resolved list has one more item, `warning: unknown key in settings, ignored`.
+- **Executable**: `bin/wb.exe` must be rebuilt to get these changes.
 
 ### Strict cleanup parameters, links as sources, and warnings for unusable settings
 Applies to the release after 1.0.117.

@@ -293,15 +293,17 @@ describe('unit-WBackup-errors', function() {
         }
     })
 
-    it('E13 不認得之func(含未給): 回傳清單之該項為固定訊息, 不帶func之值, 其後步驟照常', async function() {
+    it('E13 執行前檢查不合者(R17): 皆為固定訊息, 不帶func之值, 鍵名與第幾步', async function() {
         let o = mk('e13')
-        let tar = path.join(o.fd, 'after.txt')
-        let r = await settle(WBackup([{ func: path.join(o.fd, 'private') }, { src: o.fpSrc }, { func: 'copyFile', src: o.fpSrc, tar }]))
-        assert.strictEqual(r.ok, true)
-        assert.deepStrictEqual(r.value.slice(0, 2), ['error: invalid func', 'error: invalid func'])
-        assert.strictEqual(r.value.length, 4)
-        assert.ok(r.value[2].startsWith('copyFile '), r.value[2])
-        assert.ok(fs.existsSync(tar))
+        let step = { func: 'copyFile', src: o.fpSrc, tar: path.join(o.fd, 'after.txt') }
+        for (let [i, [bad, msg]] of [
+            [{ func: path.join(o.fd, 'private') }, 'invalid func'],
+            [{ src: o.fpSrc }, 'invalid func'],
+            [{ ...step, private1: o.fd }, 'invalid key of step'],
+            [o.fd, 'invalid step: must be a plain object'],
+        ].entries()) {
+            assert.deepStrictEqual(await settle(WBackup([step, bad, step])), { ok: false, value: msg }, `[${i}]`)
+        }
     })
 
     it('E14 copyFolder之檔案系統錯誤(目標上層為檔案): 回固定詞彙加錯誤碼', async function() {

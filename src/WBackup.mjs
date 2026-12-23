@@ -8,7 +8,8 @@ import split from 'lodash-es/split.js'
 import join from 'lodash-es/join.js'
 import genPm from 'wsemi/src/genPm.mjs'
 import cstr from 'wsemi/src/cstr.mjs'
-import isearr from 'wsemi/src/isearr.mjs'
+import isarr1 from 'wsemi/src/isarr1.mjs'
+import isPlainObj from 'wsemi/src/isPlainObj.mjs'
 import isstr from 'wsemi/src/isstr.mjs'
 import isestr from 'wsemi/src/isestr.mjs'
 import isbol from 'wsemi/src/isbol.mjs'
@@ -29,6 +30,7 @@ import genDiagStreamMasker from 'wsemi/src/genDiagStreamMasker.mjs'
 // import mZip from 'w-zip/src/mZip.mjs'
 import m7z from 'w-zip/src/m7z.mjs'
 import { keepFilesCore } from './keepFiles.mjs'
+import checkSteps, { stepKeys, settingsStepKeys, settingsKeys } from './checkSteps.mjs'
 import getSrcReal from './getSrcReal.mjs'
 import toFixedErr from './toFixedErr.mjs'
 import genCopyFunLog from './genCopyFunLog.mjs'
@@ -65,11 +67,13 @@ function toLogErr(err) {
 }
 
 
-//genDiag, 一個失敗步驟之排錯資訊: src, tar取步驟實際使用者(日期樣板置換後), 步驟於置換前即失敗者取設定值; 不得拋錯
+//genDiag, 一個失敗步驟之排錯資訊: src, tar取步驟實際使用者(日期樣板置換後), 步驟於置換前即失敗者取設定值; 執行前檢查不合者另有stepNo(第幾步), 有未宣告之鍵者另有keys(其鍵名); 不得拋錯
+//  src或tar本身即未宣告之鍵(如keepFiles給tar)者只記***, 不寫其值
 function genDiag(ctx, error) {
     function read(k) {
         try {
-            return toLogVal(ctx[k] !== undefined ? ctx[k] : get(ctx.v, k))
+            let r = toLogVal(ctx[k] !== undefined ? ctx[k] : get(ctx.v, k))
+            return r !== null && ctx.keys !== undefined && ctx.keys.includes(k) ? '***' : r
         }
         catch (err) {
             return '(unreadable)'
@@ -81,6 +85,12 @@ function genDiag(ctx, error) {
     }
     if (ctx.copyErrors !== undefined && ctx.copyErrors.length > 0) {
         d.copyErrors = ctx.copyErrors //複製檔案與資料夾之系統錯誤: 出錯處自來源起之相對路徑(複製檔案為'')與原錯誤之code, message(wsemi fsCopyFile, fsCopyFolder之funLog)
+    }
+    if (ctx.stepNo !== undefined) {
+        d.stepNo = ctx.stepNo
+    }
+    if (ctx.keys !== undefined) {
+        d.keys = ctx.keys //只有鍵名, 不含其值
     }
     return d
 }
@@ -138,6 +148,38 @@ function listNested(v, depth = 0, out = []) {
     }
     catch (err) {} //讀取拋錯之值略過(其內容不寫日誌)
     return out
+}
+
+
+//listUnknown, 物件之自有可列舉鍵中不在known內者; 列舉拋錯者視為沒有
+function listUnknown(o, known) {
+    try {
+        return Object.keys(o).filter((k) => !known.includes(k))
+    }
+    catch (err) {
+        return []
+    }
+}
+
+
+//listVals, 未宣告之鍵其值可能即密碼(如把pw寫成password): 各鍵之字串與數字(含陣列與物件內者)供遮罩清單用; 不呼叫存取器, 讀取拋錯者略過
+//  少於4字元者不列: 該值本身不寫入日誌, 而很短之值會與路徑內不相干之文字相同, 使日誌難以判讀
+function listVals(o, ks) {
+    try {
+        return ks.flatMap((k) => listNested([Object.getOwnPropertyDescriptor(o, k).value])).filter((x) => String(x).length >= 4)
+    }
+    catch (err) {
+        return []
+    }
+}
+
+
+//listStray, 執行前檢查之一個步驟t內, 未宣告之鍵之值: 鍵不合者為該步驟自己之未宣告鍵, func不認得者無從核對而取各步驟皆不收之鍵
+function listStray(t) {
+    if (!isPlainObj(t.v)) {
+        return []
+    }
+    return listVals(t.v, t.keys !== undefined ? t.keys : listUnknown(t.v, [settingsStepKeys, ...stepKeys.values()].flat()))
 }
 
 
@@ -631,9 +673,11 @@ async function readSetting(fpSetting) {
 /**
  * 檔案或資料夾備份
  *
+ * 執行前先檢查全部步驟，任一不合即以固定訊息reject且一步都不執行：設定不是非空陣列(直接傳入與設定檔同)，步驟不是一般物件('invalid step: must be a plain object')，func不認得或未給('invalid func')，或步驟含該步驟未宣告之鍵('invalid key of step'，各步驟可用之鍵見README〈各步驟可用之鍵〉)。給了logFd者(不論寫在第幾步)，錯誤日誌寫明不合者為第幾步(stepNo，自1起)與未宣告之鍵名(keys)，不含該鍵之值(src與tar本身即未宣告之鍵者記為***)
+ *
  * 設定步驟(settings)給logFd者寫日誌; 錯誤日誌於原錯誤之後逐行附各失敗步驟與各警告之排錯資訊(step, src, tar, error, 清理之刪除失敗另有deleteErrors, 複製檔案與資料夾之系統錯誤另有copyErrors), 各步驟之pw以***取代
  *
- * 設定步驟之settings不是物件, logFd不是字串, 或path7zexe不是既有檔案者, 不中止備份(依序為忽略該設定步驟, 不寫日誌, 沿用原7-Zip執行檔), 於成功訊息陣列加入以'warning: '起首之固定訊息(不含路徑與輸入值); keepFiles步驟不依副檔名篩選, 給了fileType者同樣加入警告
+ * 設定步驟之settings不是物件, settings內有未宣告之鍵(如把logFd寫成logfd), logFd不是字串, 或path7zexe不是既有檔案者, 不中止備份(依序為忽略該設定步驟, 忽略該鍵, 不寫日誌, 沿用原7-Zip執行檔), 於成功訊息陣列加入以'warning: '起首之固定訊息(不含路徑與輸入值); keepFiles步驟不依副檔名篩選, 給了fileType者同樣加入警告
  *
  * 各步驟之src, keepFiles步驟之資料夾, 以及設定檔本身可為連結(符號連結, junction), 皆以其所指處執行; 回傳訊息與錯誤日誌之src仍為所給之路徑
  *
@@ -690,60 +734,88 @@ async function WBackup(inp) {
     let logWhenSuccess = false
     let logWhenError = true
 
-    //本次呼叫之排錯資訊與密碼: diags為各失敗步驟與各警告之排錯行, failed為有無失敗步驟(只有警告者不寫錯誤日誌), ctx為目前步驟, snaps為各步驟之pw快照, pws為各步驟之密碼(供錯誤日誌遮罩)
+    //本次呼叫之排錯資訊與密碼: diags為各失敗步驟與各警告之排錯行, ctx為目前步驟, snaps為各步驟之pw快照(依步驟次序), pws為各步驟之密碼(供錯誤日誌遮罩)
     let diags = []
-    let failed = false
     let ctx = null
-    let snaps = new Map()
+    let snaps = []
     let pws = []
 
-    //takePw, 回傳步驟之pw快照, 首次讀得即列入遮罩清單
-    function takePw(v) {
-        if (!snaps.has(v)) {
-            let snap = snapPw(v)
-            snaps.set(v, snap)
-            pws.push(snap.pw, ...listNested(snap.pw))
+    //takeLog, 採用一個設定步驟之日誌設定; 回傳logFd是否無效
+    function takeLog(settings) {
+        let bad = false
+
+        //logFd, 空字串視同未給; 給了而非字串(或不可讀)者不寫日誌(含先前設定步驟所給者)
+        let _logFd = readKey(settings, 'logFd')
+        if (isestr(_logFd.v)) {
+            logFd = _logFd.v
         }
-        return snaps.get(v)
+        else if (_logFd.s !== 'absent' && _logFd.v !== '') {
+            logFd = ''
+            bad = true
+        }
+
+        //logWhenSuccess
+        let _logWhenSuccess = readKey(settings, 'logWhenSuccess')
+        if (isbol(_logWhenSuccess.v)) {
+            logWhenSuccess = _logWhenSuccess.v
+        }
+
+        //logWhenError
+        let _logWhenError = readKey(settings, 'logWhenError')
+        if (isbol(_logWhenError.v)) {
+            logWhenError = _logWhenError.v
+        }
+
+        return bad
     }
 
     async function core(inp) {
-        let s
 
-        //check
-        if (isearr(inp)) {
-            s = inp
-        }
-        else if (isestr(inp)) {
-            s = await readSetting(inp)
-        }
-        else {
+        //s, 直接傳入者與設定檔之內容經同一檢查, 須為非空陣列
+        let s = isestr(inp) ? await readSetting(inp) : inp
+        if (!isarr1(s)) {
             return Promise.reject('input is not a string for path of json file or not an array for settings')
         }
 
         //先取全部步驟之密碼: 任一步驟之錯誤日誌皆不得含任何步驟之密碼(含尚未執行者)
         each(s, (v) => {
-            takePw(v)
+            let snap = snapPw(v)
+            snaps.push(snap)
+            pws.push(snap.pw, ...listNested(snap.pw))
         })
+
+        //checkSteps, 執行前檢查全部步驟, 任一不合即整次拒絕, 一步都不執行: 略過不合者而續行時, 沒有產出新備份而其後之keepFiles照樣刪除舊備份
+        let steps = checkSteps(s)
+        let fails = steps.filter((t) => t.failed)
+        if (fails.length > 0) {
+            each(steps, (t) => {
+                if (isSettings(t.settings)) {
+                    takeLog(t.settings) //設定步驟尚未執行, 此處只取日誌設定(不論在第幾步)供寫錯誤日誌, 不套用path7zexe
+                }
+                pws.push(...listStray(t))
+            })
+            diags.push(...fails.map((t) => genDiag(t, t.error)))
+            return Promise.reject(fails[0].error)
+        }
 
         let msg = []
 
         //warn, 不中止備份而須使人知悉之設定問題: 固定訊息(不含路徑與輸入值)加入回傳之msg, 並記排錯行供錯誤日誌查看
-        let warn = (c) => {
+        //  keys為settings物件內未宣告之鍵名, 只有該項警告給之
+        let warn = (c, keys) => {
             msg.push(c)
-            diags.push(genDiag(ctx, c))
+            diags.push(genDiag(keys === undefined ? ctx : { ...ctx, keys }, c))
         }
 
         try {
 
             //pmSeries, 需循序操作
             let r
-            await pmSeries(s, async (v) => {
+            await pmSeries(steps, async ({ v, step, settings, func }, i) => {
 
-                ctx = { v, step: 'settings', pwSnap: takePw(v) }
+                ctx = { v, step, pwSnap: snaps[i] }
 
                 //settings
-                let settings = get(v, 'settings', null)
                 if (settings !== null) {
 
                     //check
@@ -752,26 +824,16 @@ async function WBackup(inp) {
                         return
                     }
 
-                    //logFd, 空字串視同未給; 給了而非字串(或不可讀)者不寫日誌(含先前設定步驟所給者)並警告
-                    let _logFd = readKey(settings, 'logFd')
-                    if (isestr(_logFd.v)) {
-                        logFd = _logFd.v
+                    //settings內未宣告之鍵(如把logFd寫成logfd): 該項設定不會生效, 須使人知悉
+                    let ks = listUnknown(settings, settingsKeys)
+                    if (ks.length > 0) {
+                        pws.push(...listVals(settings, ks))
+                        warn('warning: unknown key in settings, ignored', ks)
                     }
-                    else if (_logFd.s !== 'absent' && _logFd.v !== '') {
-                        logFd = ''
+
+                    //日誌設定
+                    if (takeLog(settings)) {
                         warn('warning: invalid settings.logFd, no log is written')
-                    }
-
-                    //logWhenSuccess
-                    let _logWhenSuccess = readKey(settings, 'logWhenSuccess')
-                    if (isbol(_logWhenSuccess.v)) {
-                        logWhenSuccess = _logWhenSuccess.v
-                    }
-
-                    //logWhenError
-                    let _logWhenError = readKey(settings, 'logWhenError')
-                    if (isbol(_logWhenError.v)) {
-                        logWhenError = _logWhenError.v
                     }
 
                     //path7zexe, 由setProg判定(須為既有檔案, 可為連結); 不接受者沿用原執行檔並警告, 不中止備份. 不可讀者不得以undefined呼叫setProg(會重設為預設)
@@ -783,11 +845,7 @@ async function WBackup(inp) {
                     return
                 }
 
-                //func
-                ctx.step = null
-                let func = get(v, 'func', null)
-                ctx.step = func
-
+                //func, 已於執行前檢查
                 if (func === 'unzip') {
                     r = await unzip(v, ctx)
                 }
@@ -820,19 +878,14 @@ async function WBackup(inp) {
                     r = await copyFolder(v, ctx)
                 }
                 else {
-                    msg.push('error: invalid func') //不帶func之值
-                    diags.push(genDiag(ctx, 'error: invalid func'))
-                    failed = true
-                    return
+                    return Promise.reject('invalid func') //stepKeys已列而此處未接者, 不得當成已執行
                 }
                 msg.push(`${func} ${r}`)
             })
 
         }
         catch (err) {
-            if (ctx !== null) {
-                diags.push(genDiag(ctx, err))
-            }
+            diags.push(genDiag(ctx, err))
             return Promise.reject(err)
         }
 
@@ -880,16 +933,21 @@ async function WBackup(inp) {
                 }
 
                 //ser, 序列化; 需遮罩者逐個字串值遮罩後才序列化(對序列化後之全文遮罩, 很短之密碼會吃掉JSON之引號等結構字元)
-                let ser = (x, pretty) => {
+                //  keys為排錯行之未宣告鍵名, 同JSON之鍵不遮罩: 否則其值很短時連鍵名亦被取代, 查不出是哪個鍵
+                let ser = (x, pretty, keys) => {
                     let c = o2j(x, pretty)
                     if (secrets === null || c === '') {
                         return c
                     }
-                    return JSON.stringify(JSON.parse(c, (k, v) => maskVal(v)), null, pretty ? 2 : undefined)
+                    let r = JSON.parse(c, (k, v) => maskVal(v))
+                    if (keys !== undefined) {
+                        r.keys = keys
+                    }
+                    return JSON.stringify(r, null, pretty ? 2 : undefined)
                 }
 
                 //msg
-                let msg = [...heads.map((h) => ser(h, true)), ...lines.map((d) => ser(d, false))].join('\n')
+                let msg = [...heads.map((h) => ser(h, true)), ...lines.map((d) => ser(d, false, d.keys))].join('\n')
 
                 //write
                 fs.writeFileSync(fn, msg, 'utf8')
@@ -915,9 +973,6 @@ async function WBackup(inp) {
             //console.log('then', msg)
             if (logWhenSuccess) {
                 logMsg('success', [msg])
-            }
-            if (logWhenError && failed) { //清單中有不認得之func者呼叫仍resolve, 排錯行(含警告)寫入錯誤日誌
-                logMsg('error', [], diags)
             }
             pm.resolve(msg)
         })

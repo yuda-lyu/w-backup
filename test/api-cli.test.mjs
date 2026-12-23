@@ -4,7 +4,7 @@ import assert from 'assert'
 import { spawnSync } from 'child_process'
 
 
-//需求來源: 規則帳本 R15. 指令列(src/compile.js, 打包為bin/wb.exe)於任一步驟reject或拋錯時離開碼1, stderr印回傳之固定訊息; 成功為0
+//需求來源: 規則帳本 R15. 指令列(src/compile.js, 打包為bin/wb.exe)於整次拒絕(含執行前檢查不合), 任一步驟reject或拋錯, 或缺設定檔路徑時離開碼1, stderr印固定訊息; 全部完成為0
 //以子行程實跑src/compile.js之複本: 其第1行require之../dist/w-backup.umd.js於複本內改為轉接目前之src(不建置, 不寫入dist/與bin/)
 
 
@@ -24,13 +24,12 @@ function mk(name) {
 }
 
 
-//cli, 以settings為設定檔內容(字串者原樣寫出, null者不寫)執行指令列
-function cli(o, settings, env = {}) {
-    let fpSetting = path.join(o.fd, 's.json')
+//cli, 以settings為設定檔內容(字串者原樣寫出, null者不寫)執行指令列; args為指令列參數, 未給取該設定檔路徑
+function cli(o, settings, env = {}, args = [path.join(o.fd, 's.json')]) {
     if (settings !== null) {
-        fs.writeFileSync(fpSetting, typeof settings === 'string' ? settings : JSON.stringify(settings), 'utf8')
+        fs.writeFileSync(path.join(o.fd, 's.json'), typeof settings === 'string' ? settings : JSON.stringify(settings), 'utf8')
     }
-    let r = spawnSync(process.execPath, [fpCli, fpSetting], { cwd: o.fd, env: { ...process.env, ...env }, encoding: 'utf8', windowsHide: true, timeout: 30000 })
+    let r = spawnSync(process.execPath, [fpCli, ...args], { cwd: o.fd, env: { ...process.env, ...env }, encoding: 'utf8', windowsHide: true, timeout: 30000 })
     assert.strictEqual(r.error, undefined)
     return { code: r.status, out: r.stdout, err: r.stderr.replace(/\r\n/g, '\n') }
 }
@@ -124,11 +123,28 @@ describe('api-cli', function() {
         assert.strictEqual(r.err, 'invalid src: must be an existing folder\n')
     })
 
-    it('C07 不認得之func不使回傳reject: 離開碼0, 清單內有error項', function() {
+    it('C07 執行前檢查不合(func不認得, 未宣告之鍵, 步驟不是物件, 根節點不是非空陣列): 離開碼1, stderr恰為固定訊息, 其後之清理不刪舊備份', function() {
+        let msgRoot = 'input is not a string for path of json file or not an array for settings'
         let o = mk('c07')
-        let r = cli(o, [{ func: 'nope' }])
-        assert.strictEqual(r.code, 0, r.err)
-        assert.ok(r.out.includes('error: invalid func'), r.out)
+        let fdKeep = path.join(o.fd, 'keep')
+        fs.mkdirSync(fdKeep)
+        let fpOld = path.join(fdKeep, '20200101.7z')
+        fs.writeFileSync(fpOld, 'old', 'utf8')
+        let keep = { func: 'keepFiles', src: fdKeep, dayLimit: 30 }
+        for (let [i, [settings, msg]] of [
+            [[{ func: 'zipFoldr', src: o.fdSrc, tar: path.join(fdKeep, 'x.7z') }, keep], 'invalid func'],
+            [[{ func: 'zipFolder', src: o.fdSrc, tar: path.join(fdKeep, 'x.7z'), password: 'abc' }, keep], 'invalid key of step'],
+            [[null, keep], 'invalid step: must be a plain object'],
+            [{ a: keep }, msgRoot],
+            [[], msgRoot],
+        ].entries()) {
+            let r = cli(o, settings)
+            assert.deepStrictEqual(r, { code: 1, out: '', err: `${msg}\n` }, `[${i}]`)
+            assert.deepStrictEqual(fs.readdirSync(fdKeep), ['20200101.7z'], `[${i}]`)
+        }
+        //對照: 設定合於規定者離開碼0, 同一清理會刪除該檔
+        assert.strictEqual(cli(o, [keep]).code, 0)
+        assert.deepStrictEqual(fs.readdirSync(fdKeep), [])
     })
 
     it('C08 7z之多行失敗輸出: 離開碼1, stderr為整段輸出', function() {
@@ -138,6 +154,13 @@ describe('api-cli', function() {
         assert.strictEqual(r.code, 1)
         assert.strictEqual(r.err, `${out}\n`)
         assert.strictEqual(r.out, '')
+    })
+
+    it('C09 缺設定檔路徑(未給, 空字串): 離開碼1, 訊息印至stderr', function() {
+        let o = mk('c09')
+        for (let [i, args] of [[], ['']].entries()) {
+            assert.deepStrictEqual(cli(o, null, {}, args), { code: 1, out: '', err: 'invalid file path for settings\n' }, `[${i}]`)
+        }
     })
 
 })

@@ -20,6 +20,7 @@ let wExe = 'warning: settings.path7zexe is not an existing file, using the defau
 let wLog = 'warning: invalid settings.logFd, no log is written'
 let wSet = 'warning: invalid settings, ignored'
 let wType = 'warning: keepFiles does not filter by fileType'
+let wKey = 'warning: unknown key in settings, ignored'
 
 let realZipFile = m7z.zipFile
 let realSetProg = m7z.setProg
@@ -198,7 +199,7 @@ describe('unit-WBackup-settings', function() {
         assert.strictEqual(progs.length, 0)
     })
 
-    it('T07 settings為類別實例, 帶繼承鍵之物件者照用; null視為未給', async function() {
+    it('T07 settings為類別實例, 帶繼承鍵之物件者照用; null視為未給(該步驟既非設定步驟亦無func)', async function() {
         class Settings {
             constructor(logFd) {
                 this.logFd = logFd
@@ -212,7 +213,48 @@ describe('unit-WBackup-settings', function() {
             assert.deepStrictEqual(logs(o.logFd), [['success', JSON.stringify(r.value, null, 2)]], `[${i}]`)
         }
         let o = mk()
-        checkOk(o, await run([{ settings: null, ...o.step }]), [o.done], 'null')
+        assert.deepStrictEqual(await run([{ settings: null }, o.step]), { ok: false, value: 'invalid func' }, 'null')
+        assert.ok(!fs.existsSync(o.tar), 'null')
+    })
+
+    it('T13 settings內有未宣告之鍵(如把logFd寫成logfd): 照常備份, 每個設定步驟加一則警告; 已宣告之鍵照用; 列舉鍵名拋錯者不警告', async function() {
+        let o = mk()
+        let r = await run([{ settings: { logfd: o.logFd, note: 'x' } }, o.step])
+        checkOk(o, r, [wKey, o.done], 'logfd')
+        assert.ok(!fs.existsSync(o.logFd), '寫錯者不生效')
+
+        //與其他警告並存: 依序為未宣告之鍵, logFd, path7zexe; 其後之有效設定照用
+        let p = mk()
+        let r2 = await run([{ settings: { logFd: 5, path7zexe: 'nope', a: 1 } }, { settings: { logFd: p.logFd, logWhenSuccess: true } }, p.step])
+        checkOk(p, r2, [wKey, wLog, wExe, p.done], '並存')
+        assert.deepStrictEqual(logs(p.logFd), [['success', JSON.stringify(r2.value, null, 2)]])
+
+        //列舉鍵名拋錯(Proxy)
+        let q = mk()
+        let px = new Proxy({ logFd: q.logFd }, {
+            ownKeys() {
+                throw new Error(SECRET)
+            },
+        })
+        checkOk(q, await run([{ settings: px }, q.step]), [q.done], 'ownKeys')
+    })
+
+    it('T14 其後步驟失敗: 錯誤日誌之警告行列出鍵名, 不含其值(含路徑內出現者), 其後之警告行不帶鍵名', async function() {
+        let o = mk()
+        m7z.zipFile = async() => {
+            throw new Error('x')
+        }
+        let r = await run([{ settings: { logFd: o.logFd, path7zexe: 'nope', password: SECRET } }, { ...o.step, tar: path.join(o.fd, `${SECRET}.7z`) }])
+        assert.strictEqual(r.ok, false)
+        let [[type, c]] = logs(o.logFd)
+        assert.strictEqual(type, 'error')
+        assert.ok(!c.includes(SECRET), c)
+        let ls = c.split('\n').filter((l) => l.startsWith('{"step"')).map((l) => JSON.parse(l))
+        assert.deepStrictEqual(ls.slice(0, 2), [
+            { step: 'settings', src: null, tar: null, error: wKey, keys: ['password'] },
+            { step: 'settings', src: null, tar: null, error: wExe },
+        ])
+        assert.strictEqual(path.basename(ls[2].tar), '***.7z')
     })
 
     it('T08 logWhenSuccess, logWhenError非布林或讀取拋錯者維持原值(預設只寫錯誤日誌)', async function() {
@@ -220,8 +262,8 @@ describe('unit-WBackup-settings', function() {
             let o = mk()
             checkOk(o, await run([{ settings: f({ logFd: o.logFd }) }, o.step]), [o.done], `[${i}]`)
             assert.deepStrictEqual(logs(o.logFd), [], `[${i}]`)
-            let r = await run([{ settings: f({ logFd: o.logFd }) }, { func: 'nope' }])
-            assert.strictEqual(r.ok, true)
+            let r = await run([{ settings: f({ logFd: o.logFd }) }, { ...o.step, src: path.join(o.fd, 'none') }])
+            assert.strictEqual(r.ok, false)
             assert.deepStrictEqual(logs(o.logFd).map((v) => v[0]), ['error'], `[${i}]`)
         }
     })
@@ -249,11 +291,11 @@ describe('unit-WBackup-settings', function() {
         ])
     })
 
-    it('T10 呼叫成功而有不認得之func者, 錯誤日誌一併含警告; 只有警告者不寫錯誤日誌', async function() {
+    it('T10 執行前檢查不合者: 設定步驟未執行(不呼叫setProg, 無警告), 只取其日誌設定寫錯誤日誌; 只有警告者不寫錯誤日誌', async function() {
         let o = mk()
-        let r = await run([{ settings: { logFd: o.logFd, path7zexe: 5 } }, { func: 'nope' }])
-        assert.deepStrictEqual(r.value.slice(0, 2), [wExe, 'error: invalid func'])
-        assert.deepStrictEqual(logs(o.logFd).map(([k, c]) => [k, c.split('\n').map((v) => JSON.parse(v).error)]), [['error', [wExe, 'error: invalid func']]])
+        assert.deepStrictEqual(await run([{ settings: { logFd: o.logFd, logWhenSuccess: true, path7zexe: o.exe } }, { settings: SECRET }, { func: 'nope' }]), { ok: false, value: 'invalid func' })
+        assert.deepStrictEqual(logs(o.logFd), [['error', `"invalid func"\n${JSON.stringify({ step: 'nope', src: null, tar: null, error: 'invalid func', stepNo: 3 })}`]])
+        assert.strictEqual(progs.length, 0)
         let p = mk()
         checkOk(p, await run([{ settings: { logFd: p.logFd, path7zexe: 5 } }, p.step]), [wExe, p.done], '只有警告')
         assert.deepStrictEqual(logs(p.logFd), [])
