@@ -85,7 +85,7 @@ describe('unit-WBackup-params', function() {
         for (let func of funcs) {
             for (let [i, src] of bads.entries()) {
                 let r = await settle(WBackup([{ func, src, tar: path.join(fdTest, 'o') }]))
-                assert.deepStrictEqual(r, { ok: false, value: 'invalid src' }, `${func} bads[${i}]`)
+                assert.deepStrictEqual(r, { ok: false, value: 'invalid src: must be a non-empty string' }, `${func} bads[${i}]`)
             }
         }
         assert.strictEqual(calls.length, 0)
@@ -97,7 +97,7 @@ describe('unit-WBackup-params', function() {
             let src = func === 'copyFolder' || func === 'zipFolder' ? fdSrc : fpFile
             for (let [i, tar] of bads.entries()) {
                 let r = await settle(WBackup([{ func, src, tar }]))
-                assert.deepStrictEqual(r, { ok: false, value: 'invalid tar' }, `${func} bads[${i}]`)
+                assert.deepStrictEqual(r, { ok: false, value: 'invalid tar: must be a non-empty string' }, `${func} bads[${i}]`)
             }
         }
         assert.strictEqual(calls.length, 0)
@@ -128,9 +128,9 @@ describe('unit-WBackup-params', function() {
         let bads = [undefined, null, '', 0, 123, true, {}, ['a'], () => 'x']
         for (let [i, src] of bads.entries()) {
             let r = await settle(WBackup([{ func: 'keepFiles', src, dayLimit: 30 }]))
-            assert.deepStrictEqual(r, { ok: false, value: 'invalid src' }, `bads[${i}]`)
+            assert.deepStrictEqual(r, { ok: false, value: 'invalid src: must be a non-empty string' }, `bads[${i}]`)
             let r2 = await settle(keepFiles(src, 30))
-            assert.deepStrictEqual(r2, { ok: false, value: 'invalid src' }, `直接呼叫 bads[${i}]`)
+            assert.deepStrictEqual(r2, { ok: false, value: 'invalid src: must be a non-empty string' }, `直接呼叫 bads[${i}]`)
         }
         let none = path.join(fdTest, 'none')
         let r = await settle(WBackup([{ func: 'keepFiles', src: none, dayLimit: 30 }]))

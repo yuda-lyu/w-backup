@@ -79,9 +79,19 @@ describe('api-cli', function() {
 
     it('C03 步驟之原生錯誤: 離開碼1, stderr恰為固定詞彙加錯誤碼(不含堆疊與路徑)', function() {
         let o = mk('c03')
-        let r = cli(o, [{ func: 'copyFile', src: o.fpSrc, tar: path.join(o.none, 'b.txt') }])
+        //目標上層為檔案; code為同一建夾動作之原生錯誤碼(隨平台而異)
+        let fdBad = path.join(o.fpSrc, 'sub')
+        let code = ''
+        try {
+            fs.mkdirSync(fdBad, { recursive: true })
+        }
+        catch (err) {
+            code = err.code
+        }
+        assert.ok(code !== '')
+        let r = cli(o, [{ func: 'copyFile', src: o.fpSrc, tar: path.join(fdBad, 'b.txt') }])
         assert.strictEqual(r.code, 1)
-        assert.strictEqual(r.err, 'operation failed (code ENOENT)\n')
+        assert.strictEqual(r.err, `operation failed (code ${code})\n`)
         assert.strictEqual(r.out, '')
     })
 

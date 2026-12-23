@@ -100,10 +100,20 @@ describe('unit-backupFolder', function() {
         assert.deepStrictEqual(left(o.fdTar), [`(a)+${cYesterday}.7z`, 'a+20200104.7z'].sort())
     })
 
-    it('B04 pre非字串視為未給', async function() {
+    it('B04 pre給了而非字串: reject固定訊息, 不壓縮, 不刪檔(不當成未給而清掉不帶前綴之檔)', async function() {
         let { fdSrc, fdTar } = mk('b04', ['20200101.7z'])
-        await run(fdSrc, fdTar, { pre: 123 })
-        assert.deepStrictEqual(left(fdTar), [`${cYesterday}.7z`])
+        for (let [i, pre] of [123, 0, false, ['A-'], {}].entries()) {
+            let r = null
+            try {
+                await run(fdSrc, fdTar, { pre })
+            }
+            catch (err) {
+                r = err
+            }
+            assert.ok(typeof r === 'string' && r.startsWith('invalid opt.pre: must be a string'), `[${i}] ${String(r)}`)
+            assert.deepStrictEqual(left(fdTar), ['20200101.7z'], `[${i}]`)
+        }
+        assert.strictEqual(calls.length, 0)
     })
 
     it('B05 level: 0~9(含0與數字字串)原值傳入壓縮, 其餘取預設1', async function() {

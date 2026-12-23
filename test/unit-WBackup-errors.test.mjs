@@ -41,12 +41,26 @@ function mk(name) {
 
 
 //assertFixed, 回傳值為Error物件且訊息為固定詞彙加錯誤碼, 不帶path等屬性
-function assertFixed(r, code, label) {
+function assertFixed(r, code, label = '固定詞彙加錯誤碼') {
     assert.strictEqual(r.ok, false, label)
     assert.ok(r.value instanceof Error, label)
     assert.strictEqual(r.value.message, `operation failed (code ${code})`, label)
     assert.strictEqual(r.value.code, code, label)
     assert.deepStrictEqual(Object.keys(r.value), ['code'], label)
+}
+
+
+//codeMkdir, 建立資料夾fd之原生錯誤碼(隨平台而異)
+function codeMkdir(fd) {
+    let code = ''
+    try {
+        fs.mkdirSync(fd, { recursive: true })
+    }
+    catch (err) {
+        code = err.code
+    }
+    assert.ok(/^E[A-Z]+$/.test(code), code)
+    return code
 }
 
 
@@ -104,10 +118,13 @@ describe('unit-WBackup-errors', function() {
         assert.ok(!fs.existsSync(o.fdTar))
     })
 
-    it('E05 copyFile之原生錯誤: 回傳固定詞彙加錯誤碼, 日誌保留原錯誤(含路徑)', async function() {
+    it('E05 copyFile之原生錯誤(目標上層為檔案): 回傳固定詞彙加錯誤碼, 日誌之排錯行含路徑與原錯誤', async function() {
         let o = mk('e05')
         let logFd = path.join(o.fd, 'log')
-        let tar = path.join(o.none, 'x.txt')
+        let fpBlock = path.join(o.fd, 'block.txt')
+        fs.writeFileSync(fpBlock, 'block', 'utf8')
+        let tar = path.join(fpBlock, 'sub', 'x.txt')
+        let code = codeMkdir(path.dirname(tar))
         let log = console.log
         console.log = () => {}
         let r
@@ -117,11 +134,17 @@ describe('unit-WBackup-errors', function() {
         finally {
             console.log = log
         }
-        assertFixed(r, 'ENOENT')
+        assertFixed(r, code)
         let cs = readLogs(logFd)
         assert.strictEqual(cs.length, 1)
-        //最後一行為排錯資訊(R14), 其前為原錯誤
-        assert.strictEqual(JSON.parse(cs[0].split('\n').slice(0, -1).join('\n')).dest, tar)
+        //最後一行為排錯資訊(R14), 其前為wsemi fsCopyFile回傳之錯誤(固定詞彙加錯誤碼); 原錯誤由其funLog交出, 記於copyErrors
+        let lines = cs[0].split('\n')
+        assert.deepStrictEqual(JSON.parse(lines.slice(0, -1).join('\n')), { code })
+        let d = JSON.parse(lines[lines.length - 1])
+        assert.strictEqual(d.tar, tar)
+        assert.deepStrictEqual(d.copyErrors.map((v) => [v.rel, v.code]), [['', code]])
+        assert.ok(d.copyErrors[0].message.startsWith(`${code}: `), d.copyErrors[0].message)
+        assert.strictEqual(fs.readFileSync(fpBlock, 'utf8'), 'block')
     })
 
     it('E06 w-zip之原生錯誤(目標上層為檔案): zipFile, zipFolder回固定Error, unzip回固定字串', async function() {
@@ -152,19 +175,35 @@ describe('unit-WBackup-errors', function() {
         assert.ok(r.value === 'unsafe fpTar' || r.value === 'invalid fpTar: must be a file or not exist', r.value)
     })
 
-    it('E08 backupFolder: 壓縮之原生錯誤(目標資料夾路徑為檔案)reject固定詞彙加錯誤碼', async function() {
+    it('E08 backupFolder: 備份資料夾建立失敗(路徑為既有檔案, 或在檔案之下)reject固定訊息之Error, 後者帶錯誤碼, 不壓縮, 該檔不變', async function() {
         let o = mk('e08')
-        let r = await settle(backupFolder(o.fdSrc, o.fpSrc))
-        //code, 於同一路徑(既有檔案)建夾之原生錯誤碼(隨平台而異)
-        let code = ''
+        let fpBlock = path.join(o.fd, 'block.txt')
+        fs.writeFileSync(fpBlock, 'block', 'utf8')
+        let n = 0
+        let realZipFolder = m7z.zipFolder
+        m7z.zipFolder = async() => {
+            n++
+            return Promise.reject('stub')
+        }
+        let rs = []
         try {
-            fs.mkdirSync(o.fpSrc, { recursive: true })
+            for (let fdTar of [fpBlock, path.join(fpBlock, 'sub')]) {
+                rs.push(await settle(backupFolder(o.fdSrc, fdTar)))
+            }
         }
-        catch (err) {
-            code = err.code
+        finally {
+            m7z.zipFolder = realZipFolder
         }
-        assert.ok(code !== '')
-        assertFixed(r, code)
+        for (let [i, r] of rs.entries()) {
+            assert.strictEqual(r.ok, false, `[${i}]`)
+            assert.ok(r.value instanceof Error, `[${i}]`)
+            assert.strictEqual(r.value.message, 'failed to create fdTar', `[${i}]`)
+            assert.ok(!('path' in r.value) && !('dest' in r.value), `[${i}] 不帶路徑`)
+        }
+        assert.strictEqual(rs[0].value.code, undefined, '既有檔案: 非系統錯誤, 無錯誤碼')
+        assert.strictEqual(rs[1].value.code, codeMkdir(path.join(fpBlock, 'sub')), '在檔案之下: 系統錯誤之碼')
+        assert.strictEqual(n, 0)
+        assert.strictEqual(fs.readFileSync(fpBlock, 'utf8'), 'block')
     })
 
     it('E09 清理之刪除失敗: 回報檔名與錯誤碼, 不帶路徑(keepFiles步驟與backupFolder之msg.keep)', async function() {

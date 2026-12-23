@@ -87,7 +87,7 @@ wb(fpSetting)
 
 ## 用法
 
-壓縮與解壓縮之步驟需7-Zip,預設路徑為`C:\Program Files\7-Zip\7z.exe`,可用`{ settings: { path7zexe: '...' } }`改指定.
+壓縮與解壓縮之步驟需7-Zip,預設路徑為`C:\Program Files\7-Zip\7z.exe`,可用`{ settings: { path7zexe: '...' } }`改指定;所指不是既有檔案者不採用,以預設之7-Zip續行,並於回傳清單列出警告(見〈警告〉).
 
 ```alias
 import fs from 'fs'
@@ -110,6 +110,9 @@ console.log(msg)
 `{ func: 'keepFiles', src, dayLimit, format }`只處理`src`第一層之檔案,子資料夾不處理.
 
 - **只刪除**同時符合下列三項之檔案:檔名(去除最後一段副檔名)與`format`完全相符,日期為有效之曆日,距今超過`dayLimit`天.恰為第`dayLimit`天者保留.
+- `dayLimit`須為正整數(數字,或`'30'`一類之十進位數字字串).未給,或給了`0`,負數,小數,`Infinity`,`'30天'`,`'0x10'`等者,以`invalid dayLimit: must be a positive integer`失敗,不刪任何檔案.
+- 不依副檔名篩選:檔名日期逾期者,不論`.zip`,`.7z`或`.docx`皆刪除.步驟給了`fileType`者不生效,回傳清單列出警告(見〈警告〉).
+- `src`為連結(符號連結,junction)者,清理其所指之資料夾,刪除條件相同.
 - 副檔名不限(含無副檔名),只去除最後一段:`20200101.tar.gz`不符`YYYYMMDD`;`format`含`.`(如`YYYY.MM.DD`)而檔名無副檔名時,末段會被當成副檔名,該檔不符而保留.
 - `format`預設`YYYYMMDD`,支援之token為`YYYY`,`YY`(視為20YY),`MM`,`DD`,年月日須各出現一次,其餘字元只可為分隔字元(不可含英文字母(含全形),數字(含各種數字字元),`[`,`]`,`/`,`\`),例如`YYYY-MM-DD`,`DD.MM.YYYY`,`YYMMDD`.不支援之`format`會回報`invalid format: ...`,不刪任何檔案.
 - 不符`format`或日期無效(如`20240231`)之檔案不刪除,並列於錯誤訊息`invalid fnt[檔名]`,該步驟因此失敗,其後之步驟不執行.未來日期之檔案保留,不視為錯誤.
@@ -121,33 +124,57 @@ console.log(msg)
 - `level`(`zipFile`,`zipFolder`):0至9之整數,0為僅儲存不壓縮,預設1;其餘值取預設.
 - `pw`(`zipFile`,`zipFolder`):壓縮密碼字串.未給(`undefined`,`null`)或空字串為不加密;給了而非字串(數字,布林,物件,陣列等)者該步驟以`invalid pw: must be a string`失敗,不產生壓縮檔,其後之步驟不執行,之前步驟之產出保留.設定檔內之數字密碼須加引號,例如`pw: '123456'`.
 - `settings`之`logFd`,`logWhenSuccess`,`logWhenError`只作用於本次呼叫.日誌寫入失敗只印出`output <類別> failed: ...`,不影響回傳之結果.
+- `tar`之上層資料夾不存在時,`copyFile`,`copyFolder`,`zipFile`,`zipFolder`,`unzip`皆會建立.
+- `backupFolder(fdSrc, fdTar, opt)`(以`w-backup/src/backupFolder.mjs`匯入)之`opt`須為一般物件,只讀其自有屬性.`dayLimit`(預設365)之規定同上節;`pre`(備份檔名前綴)須為字串,且接上日期與副檔名後為單一檔名,含`/`,`\`,`:`,`*`等者拒絕(Linux亦同,例如`'db:'`).兩者給了而無效時,於建立資料夾與壓縮之前拒絕.
+
+### 警告
+
+下列情形不中止備份,於回傳清單依發生之次序加入一項警告.成功日誌含此清單;有步驟失敗時,錯誤日誌亦列出各警告.
+
+- `warning: settings.path7zexe is not an existing file, using the default 7-Zip`:`path7zexe`所指不是既有檔案(可為指向檔案之連結),該設定不採用,沿用原來之7-Zip(同一行程內先前未改指定者即預設路徑).
+- `warning: invalid settings.logFd, no log is written`:`logFd`給了而非字串,不寫日誌(同一次呼叫中先前設定步驟所給者亦不沿用).`logFd`為空字串者視同未給,不警告.
+- `warning: invalid settings, ignored`:`settings`給了而不是物件(例如字串或陣列),視為未給.
+- `warning: keepFiles does not filter by fileType`:`keepFiles`步驟給了`fileType`,該鍵不生效.
+
+### 來源為連結
+
+- 各步驟之`src`,`backupFolder`之`fdSrc`與`fdTar`,以及設定檔本身,皆可為連結(符號連結,junction,連結之連結),以其所指處執行.回傳訊息與錯誤日誌之`src`仍為所給之路徑.
+- 壓縮來源為連結時,壓縮檔內最上層之名稱為所指處之名稱,不是連結之名稱.
+- 連結之所指不存在,或種類不符(例如`zipFile`給了指向資料夾之連結)者,視為來源不存在.
+- 只收來源本身為連結.來源資料夾內含連結者照舊:`copyFolder`遇任何連結即失敗,`zipFolder`遇指向資料夾之連結或所指不存在之連結即失敗.
+- 清理時,資料夾內名稱符合日期而指向資料夾之連結不刪,其所指之內容不動.
 
 ### 錯誤訊息
 
 回傳(reject)之訊息由本套件產生者不帶路徑與輸入值:
 
+- `invalid src: must be a non-empty string`,`invalid tar: must be a non-empty string`:步驟之`src`或`tar`未給或不是非空字串.
 - `invalid src: must be an existing file`,`invalid src: must be an existing folder`:來源不是檔案,或不是資料夾.
+- `invalid dayLimit: must be a positive integer`,`invalid format: ...`,`invalid opt.format: must be a readable string`:`keepFiles`步驟之參數無效.
+- `invalid fpTar: must be a file path`,`invalid fpTar: must not contain a NUL character`,`invalid fpSrc: must be a file path`:`copyFile`之`tar`或`src`指不出檔名(以分隔字元結尾,`tar`末段為`.`或`..`)或含NUL字元.
 - `operation failed (code 錯誤碼)`:檔案系統錯誤,例如`ENOENT`,`EACCES`;`unzip`步驟回字串,其餘回帶`code`屬性之`Error`.
 - `invalid inp: must be a valid JSON5 file (line 行, column 列)`:設定檔解析失敗.
 - `invalid pw: must be a string`:步驟之`pw`不是字串.
-- `backupFolder`:`invalid fdSrc: must be an existing folder`,`invalid fdTar: must be a non-empty string`,`invalid opt.pw: must be a string`,`invalid opt: must be a readable object`.
+- `backupFolder`:`invalid fdSrc: must be an existing folder`,`invalid fdTar: must be a non-empty string`,`invalid fdTar: must not contain a NUL character`,`invalid opt: must be a readable object`,`invalid opt.pw: must be a string`,`invalid opt.dayLimit: must be a positive integer`,`invalid opt.pre: must be a string that makes a single file name (...)`,`invalid opt.format: must be a readable string`(讀取`format`即拋錯).
+- `failed to create fdTar`:`backupFolder`建立不了`fdTar`,為`Error`,系統錯誤者帶`code`屬性(`fdTar`本身為既有檔案者不帶);不壓縮.
+- `keepFiles(fdSrc, dayLimit, opt)`(以`w-backup/src/keepFiles.mjs`匯入)另有`invalid opt: must be a readable object`,`invalid opt.funParseFileName: must be a function`.
 - 7-Zip執行失敗者回7-Zip之輸出訊息(`code[離開碼]: ...`),其內含路徑.
 
 `func`不認得(含未給)之步驟不使整次呼叫失敗,回傳清單中該項為`error: invalid func`,其後之步驟照常.
 
 ### 錯誤日誌(`logFd`)
 
-`logWhenError`(預設`true`)開啟且給了`logFd`時,失敗之呼叫寫`error-<時間>.log`:第一段為轉換前之原錯誤(格式化JSON),其後每個失敗步驟各一行JSON,欄位為:
+`logWhenError`(預設`true`)開啟且給了`logFd`時,失敗之呼叫寫`error-<時間>.log`:第一段為轉換前之原錯誤(格式化JSON),其後每個失敗步驟與每則警告依發生之次序各一行JSON,欄位為:
 
-- `step`:步驟名(`func`之值),設定步驟為`settings`.
+- `step`:步驟名(`func`之值),設定步驟(含其警告)為`settings`.
 - `src`,`tar`:該步驟實際使用者(日期樣板置換後);步驟在置換前即失敗者為設定值;未給為`null`.
-- `error`:固定訊息或7-Zip之輸出原文;系統錯誤為`{ code, message }`(原訊息含路徑).
-- `deleteErrors`:僅清理之刪除失敗者有,列各檔之完整路徑,`code`與`message`.
-- `copyErrors`:僅`copyFolder`之系統錯誤者有,列出錯處自來源起之相對路徑`rel`(以`/`串接;來源本身為空字串;目標側為`tar`下之同一相對路徑),原錯誤之`code`與`message`(訊息內之路徑由依賴元件遮為`***`).
+- `error`:固定訊息,警告或7-Zip之輸出原文;系統錯誤為`{ code, message }`(原訊息含路徑).
+- `deleteErrors`:僅清理之刪除失敗者有,列各檔之完整路徑(資料夾為連結者為所指處之路徑),`code`與`message`.
+- `copyErrors`:僅`copyFile`,`copyFolder`之系統錯誤者有,列出錯處自來源起之相對路徑`rel`(以`/`串接;來源本身與`copyFile`為空字串;目標側為`tar`下之同一相對路徑),原錯誤之`code`與`message`(訊息內之路徑由依賴元件遮為`***`).
 
 - 各步驟之`pw`於錯誤日誌之字串值中以`***`取代(含路徑與7-Zip輸出內出現者;`pw`為陣列或物件而被拒絕者,其內之字串與數字亦取代).密碼很短時,值內相同之字元亦被取代,JSON之鍵與結構不受影響.成功日誌不變.
-- `copyFolder`之系統錯誤由依賴元件先改為固定詞彙才拋出,`error`只有`code`與該訊息;出錯處與原錯誤見`copyErrors`.
-- `func`不認得之步驟雖不使呼叫失敗,亦於錯誤日誌各記一行.
+- `copyFile`,`copyFolder`之系統錯誤由依賴元件先改為固定詞彙才拋出,第一段只有`code`,`error`只有`code`與該訊息;出錯處與原錯誤見`copyErrors`,路徑見`src`,`tar`.
+- `func`不認得之步驟雖不使呼叫失敗,亦於錯誤日誌各記一行.只有警告而無失敗步驟者不寫錯誤日誌.
 - 設定檔讀不到或解析失敗,以及輸入型別不符者,尚未取得`logFd`,不寫日誌.`backupFolder`沒有日誌.
 
 ## Build an executable file:
@@ -171,6 +198,51 @@ path/to/wb.exe path/to/setting.json
 離開碼(`node src/compile.js`相同):全部步驟完成為`0`,結果清單印至stdout;呼叫失敗(任一步驟失敗,或設定檔讀不到、解析失敗)為`1`,失敗訊息印至stderr,內容同函式庫回傳之訊息.未給設定檔路徑時印`invalid file path for settings`,離開碼為`0`;`func`不認得之步驟只列於結果清單,離開碼亦為`0`.
 
 ## Breaking changes
+
+### Strict cleanup parameters, links as sources, and warnings for unusable settings
+Applies to the release after 1.0.117.
+
+- **Old backups in a linked folder are now deleted**: when the folder to clean up (`src` of `keepFiles`, `fdTar` of `backupFolder`) is a symbolic link or a junction, **Before**: the cleanup always failed (`invalid src: must be an existing folder`; `backupFolder` only recorded it in `msg.keep` and still resolved `success`), so old files were never removed. **After**: the linked folder is cleaned up, and the files older than `dayLimit` days **are deleted**. The rules for which files are deleted are the same. **Check `dayLimit` before upgrading** if your backup folder is a link.
+- **`dayLimit` must be a positive integer** (`keepFiles` steps, `keepFiles` and `backupFolder`):
+
+| `dayLimit` | Before | After |
+| --- | --- | --- |
+| `'0x10'`, `'0b11'`, `'0o17'` | read as 16, 3 and 15 days, and files were deleted by that number | rejected, nothing is deleted |
+| `Infinity`, `'1e400'`, `1e20` | accepted, and nothing was ever deleted | rejected |
+| `0`, `-1`, `1.5`, `''`, `'30天'`, `true` in `backupFolder` | silently replaced by 365, and older files were deleted | rejected with `invalid opt.dayLimit: must be a positive integer`; no folder or archive is created |
+| any other invalid value in `keepFiles` | `invalid dayLimit` | `invalid dayLimit: must be a positive integer` |
+
+  In `backupFolder`, `undefined` and `null` still mean 365. Values such as `30`, `'30'` and `' 30 '` work as before.
+- **`pre` of `backupFolder`** must be a string that makes a single file name together with the date and extension. **Before**: a value that is not a string (such as `123`) was treated as no prefix, so files without the prefix were deleted, and a value such as `'../x-'` wrote the archive outside `fdTar`. **After**: both are rejected with `invalid opt.pre: must be a string that makes a single file name (...)`, before anything is created or deleted. The rules for Windows file names apply on every platform, so a prefix such as `'db:'` is also rejected on Linux.
+- **`opt` of `keepFiles`** (deep import `w-backup/src/keepFiles.mjs`): **Before**: an `opt` that is not an object was ignored. For example, `keepFiles(fd, 30, 'YYYY-MM-DD')` used the default `YYYYMMDD` and deleted `20200101.zip`. **After**: anything that is not a plain object, including a class instance, is rejected with `invalid opt: must be a readable object`, and inherited keys are not read (an object with a custom prototype is rejected). A `funParseFileName` that is not a function is rejected with `invalid opt.funParseFileName: must be a function` (before, it was ignored).
+- **Warnings**: these settings were ignored without any notice. The backup still runs, but the resolved list now has one more item for each of them. Code that reads the list by position needs to be checked.
+
+| Setting | New item in the resolved list |
+| --- | --- |
+| `path7zexe` is not an existing file (a link to a file is now accepted) | `warning: settings.path7zexe is not an existing file, using the default 7-Zip` |
+| `logFd` is given but is not a string | `warning: invalid settings.logFd, no log is written` |
+| `settings` is given but is not an object | `warning: invalid settings, ignored` |
+| `fileType` is given in a `keepFiles` step | `warning: keepFiles does not filter by fileType` |
+
+- **An unusable `logFd` in a later settings step** (not a string) also turns off the log set by an earlier settings step of the same call. **Before**: the folder of the earlier step was still used. `''` still means "not given".
+- **Links as sources**: a `src` (or `fdSrc`, or the settings file) that is a link to a file or folder of the right kind is now used. **Before**: rejected as not existing. In the archive, the top folder has the name of the linked folder, not the name of the link. A source folder that contains links is handled as before.
+- **`fdTar` of `backupFolder`**: when the folder cannot be created, the call is rejected with an `Error` whose message is `failed to create fdTar`, and 7-Zip is not started. **Before**: `operation failed (code EEXIST)` or `operation failed (code ENOTDIR)`. The `code` is kept when the target is under a file (such as `ENOTDIR`), but there is **no `code`** when `fdTar` itself is an existing file (it was `EEXIST`). A NUL character in `fdTar` gives `invalid fdTar: must not contain a NUL character` (it was `invalid fpTar`).
+- **`copyFile` step**:
+
+| Case | Before | After |
+| --- | --- | --- |
+| the parent folder of `tar` does not exist | failed with `operation failed (code ENOENT)` | the folder is created and the copy succeeds |
+| `tar` is a hard link of another file | written through, so the other name changed too | replaced by a new file, the other name keeps its content |
+| `tar` ends with `/` (or `\` on Windows), or its last part is `.` | a file named after that part was created | `invalid fpTar: must be a file path` |
+| the last part of `tar` is `..` | `operation failed (code EPERM)` | `invalid fpTar: must be a file path` |
+| `src` is a file and ends with a separator (Windows) | copied | `invalid fpSrc: must be a file path` |
+| `tar` contains a NUL character | `operation failed (code ERR_INVALID_ARG_VALUE)` | `invalid fpTar: must not contain a NUL character` |
+| the parent of `tar` is a file | `operation failed (code ENOENT)` | another code, such as `EEXIST` or `ENOTDIR` (it differs by platform and depth) |
+| `tar` is the source itself | rewritten | succeeds without writing |
+
+- **Error log of `copyFile`**: the first part has only `code` (before, also `path`, `dest` and so on). The paths are in `src` and `tar` of the line of that step, and the original error is in `copyErrors`.
+- **Messages**: `invalid src` and `invalid tar` are now `invalid src: must be a non-empty string` and `invalid tar: must be a non-empty string`; `invalid dayLimit` is now `invalid dayLimit: must be a positive integer`.
+- **Executable**: `bin/wb.exe` must be rebuilt to get these changes.
 
 ### A non-string `pw` is rejected, and returned errors no longer carry paths
 Applies to the release after 1.0.103.

@@ -1,17 +1,16 @@
 import fs from 'fs'
 import path from 'path'
 import ot from 'dayjs'
-import get from 'lodash-es/get.js'
 import each from 'lodash-es/each.js'
 import join from 'lodash-es/join.js'
 import escapeRegExp from 'lodash-es/escapeRegExp.js'
-import cint from 'wsemi/src/cint.mjs'
 import isday from 'wsemi/src/isday.mjs'
 import isestr from 'wsemi/src/isestr.mjs'
-import ispint from 'wsemi/src/ispint.mjs'
+import iseint from 'wsemi/src/iseint.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
+import getOptReader from 'wsemi/src/getOptReader.mjs'
 import fsGetFilesInFolder from 'wsemi/src/fsGetFilesInFolder.mjs'
-import fsIsFolder from 'wsemi/src/fsIsFolder.mjs'
+import getSrcReal from './getSrcReal.mjs'
 
 
 //tokens, format支援之token, 依序比對故YYYY須先於YY; digits為檔名中對應之位數
@@ -85,11 +84,13 @@ function parseDay(fnt, cf) {
  *
  * format支援之token為YYYY, YY(視為20YY), MM, DD, 年月日須各恰一次, 其餘字元只可為分隔字元(不可含英文字母(含全形), 數字(含各種數字字元), [ ]與路徑分隔字元)
  *
- * @param {String} fdSrc 輸入資料夾路徑字串
- * @param {Number} dayLimit 輸入保留天數正整數, 檔名日期距今超過此天數者刪除
- * @param {Object} [opt={}] 輸入設定物件
+ * 不依副檔名篩選; 參數給了而無效者一律於列舉與刪除之前reject, 不改用預設
+ *
+ * @param {String} fdSrc 輸入資料夾路徑字串, 為指向資料夾之連結(符號連結, junction)者清理其所指之資料夾
+ * @param {Integer} dayLimit 輸入保留天數正整數(可為十進位數字字串), 檔名日期距今超過此天數者刪除; 未給或無效(含0, 負數, 小數, Infinity, 非十進位寫法如'0x10')者reject'invalid dayLimit: must be a positive integer'
+ * @param {Object} [opt={}] 輸入設定物件, 須為一般物件且只讀其自有屬性, 給了而非一般物件(含類別實例)者reject'invalid opt: must be a readable object'(undefined, null視為未給)
  * @param {String} [opt.format='YYYYMMDD'] 輸入檔名日期格式字串, 未給(undefined, null, 空字串)取預設, 給了而不支援者reject
- * @param {Function} [opt.funParseFileName] 輸入由檔名取出日期字串之函數, 未給則取去除最後一段副檔名之主名
+ * @param {Function} [opt.funParseFileName] 輸入由檔名取出日期字串之函數, 未給(undefined, null)則取去除最後一段副檔名之主名, 給了而非函數者reject
  * @returns {Promise} 回傳Promise, resolve回傳成功訊息, reject回傳固定錯誤訊息(不含傳入之路徑), 或以', '串接之不符格式之檔名與刪除失敗之檔名及錯誤碼
  */
 async function keepFiles(fdSrc, dayLimit, opt = {}) {
@@ -102,20 +103,34 @@ export async function keepFilesCore(fdSrc, dayLimit, opt, deleteErrors) {
 
     //check fdSrc, 非非空字串者以固定訊息拒絕, 不回顯值
     if (!isestr(fdSrc)) {
-        return Promise.reject('invalid src')
+        return Promise.reject('invalid src: must be a non-empty string')
     }
-    if (!fsIsFolder(fdSrc)) {
+
+    //fdReal, 列舉與刪除用之路徑: 資料夾為連結者取其所指處
+    let fdReal = getSrcReal(fdSrc, 'folder')
+    if (fdReal === '') {
         return Promise.reject('invalid src: must be an existing folder')
     }
 
-    //check
-    if (!ispint(dayLimit)) {
-        return Promise.reject('invalid dayLimit')
+    //check, 決定刪除範圍之參數: 給了而無效者拒絕, 不改用預設或他種進位之解讀
+    if (!iseint(dayLimit, { min: 1 })) {
+        return Promise.reject('invalid dayLimit: must be a positive integer')
     }
-    dayLimit = cint(dayLimit)
+    dayLimit = Number(dayLimit)
+
+    //opt, 其鍵皆決定刪除範圍: opt不可讀, 鍵讀取拋錯, 或給了而無效者拒絕
+    let fmt = null
+    let funParseFileName = null
+    try {
+        let rd = getOptReader('w-backup keepFiles', opt)
+        fmt = rd.strict('format', null, () => true, 'a readable string') //只擋讀取拋錯, 內容於下方判定
+        funParseFileName = rd.strict('funParseFileName', null, isfun, 'a function')
+    }
+    catch (err) {
+        return Promise.reject(err.message)
+    }
 
     //fmt, 給了而不支援者拒絕而非改用預設: 清理為刪除操作, 改用預設即依使用者未指定之格式刪檔
-    let fmt = get(opt, 'format', null)
     if (fmt === null || fmt === '') {
         fmt = 'YYYYMMDD'
     }
@@ -124,11 +139,8 @@ export async function keepFilesCore(fdSrc, dayLimit, opt, deleteErrors) {
         return Promise.reject('invalid format: only YYYY or YY, MM and DD (each exactly once) with non-alphanumeric separators')
     }
 
-    //funParseFileName
-    let funParseFileName = get(opt, 'funParseFileName')
-
-    //vfps, 僅列舉fdSrc下第1層之檔案, 不進入子資料夾(opt.levelLimit未給會窮舉全部層級, 故須明給1)
-    let vfps = fsGetFilesInFolder(fdSrc, { levelLimit: 1 })
+    //vfps, 僅列舉fdReal下第1層之檔案, 不進入子資料夾(opt.levelLimit未給會窮舉全部層級, 故須明給1)
+    let vfps = fsGetFilesInFolder(fdReal, { levelLimit: 1 })
     // console.log('vfps', vfps)
 
     //msToday, 以曆日差判定: 'YYYY-MM-DD'由Date.parse一律視為UTC, 相減無時區與夏令時間之誤差
@@ -140,7 +152,7 @@ export async function keepFilesCore(fdSrc, dayLimit, opt, deleteErrors) {
 
         //fnt
         let fnt = ''
-        if (isfun(funParseFileName)) {
+        if (funParseFileName !== null) {
             fnt = funParseFileName(v.name)
         }
         else {

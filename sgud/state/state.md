@@ -6,9 +6,9 @@
 
 | 功能 | 狀態 | 規則帳本 | 測試 |
 |---|---|---|---|
-| 備份函式庫(`src/WBackup.mjs`):依設定檔(JSON5 陣列)依序執行 zipFile、zipFolder、unzip、keepFiles、copyFile、copyFolder;`{today}`、`{yesterday}` 等日期樣板;設定檔格式見 `setting-zip.json`、`setting-7z.json` | 已完成:2026-12-09 修 `level` 含 0、日誌寫入失敗不影響落定、日誌設定限本次呼叫、`src`/`tar` 入口檢查;同日(8c8a50f,1.0.104;`dist/` 已於其後之 946ccab、a804059 重建)`pw` 非字串即拒絕、回傳之錯誤不帶路徑(`src/toFixedErr.mjs`)、錯誤日誌另記各失敗步驟之排錯行(密碼遮蔽);2026-12-10(未發布)`copyFolder` 之系統錯誤於排錯行另記 `copyErrors`(出錯處之相對路徑與原錯誤,經 wsemi `fsCopyFolder` 之 `funLog`,`src/genCopyFunLog.mjs`;第 1043 項) | R8~R14 | `test/unit-WBackup-log.test.mjs`(L01~L13)、`test/unit-WBackup-params.test.mjs`(P01~P05)、`test/unit-WBackup-pw.test.mjs`(W01~W10、Z01~Z03)、`test/unit-WBackup-errors.test.mjs`(E01~E14)、`test/unit-WBackup-faillog.test.mjs`(F01~F30)、`test/unit-genCopyFunLog.test.mjs`(G01~G04);`test/all.test.mjs`(占位) |
-| 保留清理(`src/keepFiles.mjs`):只處理 `fdSrc` 第 1 層之檔案;只刪檔名完全符合 `format`、日期有效且逾 `dayLimit` 天者,子資料夾內之檔不動;呼叫 wsemi 列舉函數時明給 `{ levelLimit: 1 }`(wsemi 1.9.80 起未給即窮舉) | 已完成:2026-12-09 改為依 `format` 嚴格解析(修非日期檔名被刪);2026-11-26 遷移 wsemi 1.9.80(`package.json` 之 `wsemi` 下限 `^1.9.80`) | R5、R6 | `test/unit-keepFiles.test.mjs`(S01~S06)、`test/unit-keepFiles-format.test.mjs`(K01~K20) |
-| 資料夾每日備份(`src/backupFolder.mjs`):壓縮為 `<pre><昨日YYYYMMDD>.7z` 後清理過期備份(只認 `pre` 起首者) | 已完成:2026-12-09 修 `pre` 空白時過期檔永不刪、`level` 含 0;同日(8c8a50f,1.0.104)`pw` 非字串即拒絕、來源不是資料夾即 reject、原生錯誤改固定詞彙、`fdTar` 非非空字串即 reject | R7、R8、R11~R13 | `test/unit-backupFolder.test.mjs`(B01~B11)、`test/unit-WBackup-pw.test.mjs`(W07~W09)、`test/unit-WBackup-errors.test.mjs`(E04、E08、E09) |
+| 備份函式庫(`src/WBackup.mjs`):依設定檔(JSON5 陣列)依序執行 zipFile、zipFolder、unzip、keepFiles、copyFile、copyFolder;`{today}`、`{yesterday}` 等日期樣板;設定檔格式見 `setting-zip.json`、`setting-7z.json` | 已完成:2026-12-09 修 `level` 含 0、日誌寫入失敗不影響落定、日誌設定限本次呼叫、`src`/`tar` 入口檢查;同日(8c8a50f,1.0.104;`dist/` 已於其後之 946ccab、a804059 重建)`pw` 非字串即拒絕、回傳之錯誤不帶路徑(`src/toFixedErr.mjs`)、錯誤日誌另記各失敗步驟之排錯行(密碼遮蔽);`copyFolder` 之系統錯誤於排錯行另記 `copyErrors`(出錯處之相對路徑與原錯誤,經 wsemi `fsCopyFolder` 之 `funLog`,`src/genCopyFunLog.mjs`;第 1043 項);晚於 1.0.117(第 1498 項):來源與設定檔可為連結(`src/getSrcReal.mjs`)、`copyFile` 改用 wsemi `fsCopyFile`(同記 `copyErrors`)、設定步驟之無效值(`settings`、`logFd`、`path7zexe`)與 `keepFiles` 之 `fileType` 於回傳清單加警告 | R8~R14、R16 | `test/unit-WBackup-log.test.mjs`(L01~L13)、`test/unit-WBackup-params.test.mjs`(P01~P05)、`test/unit-WBackup-pw.test.mjs`(W01~W10、Z01~Z03)、`test/unit-WBackup-errors.test.mjs`(E01~E14)、`test/unit-WBackup-faillog.test.mjs`(F01~F30)、`test/unit-genCopyFunLog.test.mjs`(G01~G05)、`test/unit-WBackup-settings.test.mjs`(T01~T12、Z01)、`test/unit-WBackup-copyFile.test.mjs`(Y01~Y07)、`test/unit-links.test.mjs`(L01~L16、G01、Z01);`test/all.test.mjs`(占位) |
+| 保留清理(`src/keepFiles.mjs`):只處理 `fdSrc` 第 1 層之檔案;只刪檔名完全符合 `format`、日期有效且逾 `dayLimit` 天者,子資料夾內之檔不動;呼叫 wsemi 列舉函數時明給 `{ levelLimit: 1 }`(wsemi 1.9.80 起未給即窮舉) | 已完成:2026-12-09 改為依 `format` 嚴格解析(修非日期檔名被刪);2026-11-26 遷移 wsemi 1.9.80(`package.json` 之 `wsemi` 下限 `^1.9.80`);晚於 1.0.117:`dayLimit` 只收正整數、`opt` 只收一般物件、`funParseFileName` 須為函數,給了而無效即拒絕;清理對象為連結者清理其所指處 | R5、R6、R16 | `test/unit-keepFiles.test.mjs`(S01~S06)、`test/unit-keepFiles-format.test.mjs`(K01~K20)、`test/unit-keep-params.test.mjs`(D01~D05、O01~O08、R01~R02、K01~K04)、`test/unit-links.test.mjs` |
+| 資料夾每日備份(`src/backupFolder.mjs`):壓縮為 `<pre><昨日YYYYMMDD>.7z` 後清理過期備份(只認 `pre` 起首者) | 已完成:2026-12-09 修 `pre` 空白時過期檔永不刪、`level` 含 0;同日(8c8a50f,1.0.104)`pw` 非字串即拒絕、來源不是資料夾即 reject、原生錯誤改固定詞彙、`fdTar` 非非空字串即 reject;晚於 1.0.117:`dayLimit`、`pre` 給了而無效即 reject,`fdTar` 建立失敗即 reject `failed to create fdTar` 而不壓縮,`fdSrc`、`fdTar` 可為連結 | R6~R8、R11~R13、R16 | `test/unit-backupFolder.test.mjs`(B01~B11)、`test/unit-WBackup-pw.test.mjs`(W07~W09)、`test/unit-WBackup-errors.test.mjs`(E04、E08、E09)、`test/unit-keep-params.test.mjs`、`test/unit-links.test.mjs` |
 | 命令列進入點(`src/compile.js`):第 1 個參數為設定檔路徑,缺參數印 `invalid file path for settings` | 已完成:2026-12-09(8c8a50f,1.0.104;`bin/wb.exe` 之修改時間與 a804059 之重建相同)呼叫失敗時 stderr 印訊息、離開碼 1 | R4、R15 | `test/api-cli.test.mjs`(C01~C08)、`test/api-compile-sea.test.mjs`(S3、S4) |
 | 單一執行檔 `bin/wb.exe`(Node 內建 SEA + `postject`;`toolg/compileBySea.mjs`):不依賴 `pkg` | 已完成並驗證:與以 `node` 執行 `src/compile.js` 之備份結果相同(zip、7z) | R1、R2、R3 | `test/unit-no-pkg.test.mjs`、`test/api-compile-sea.test.mjs` |
 
@@ -21,29 +21,34 @@
 ## 已知缺口與待辦
 
 - 回傳之固定訊息不指出是哪一個步驟、哪一個路徑(2026-12-09 裁示維持);排錯看 `logFd` 之錯誤日誌(R14)。
-- 錯誤日誌之限制(R14):`copyFolder` 之原生錯誤由 wsemi `fsCopyFolder` 先改固定詞彙,排錯行之 `copyErrors` 有出錯處之相對路徑、`code` 與訊息,訊息內之路徑為 `***`(wsemi 遮罩;絕對路徑由 `src`／`tar` 與 `rel` 推得);讀設定檔失敗、輸入型別不符(此時尚無 `logFd`)與 `backupFolder` 不寫日誌;很短之密碼會使日誌字串值內其他相同字元一併遮蔽(鍵與結構不受影響);`pw` 為可偵測之 Proxy 者整份日誌之字串值皆為 `***`(fail-closed);布林型之 `pw` 不遮蔽;同秒同類別之兩份日誌互相覆寫之既有限制(下方),因不認得之 `func` 亦寫錯誤日誌而略增發生機會。
+- 錯誤日誌之限制(R14):`copyFile`、`copyFolder` 之原生錯誤由 wsemi 先改固定詞彙,排錯行之 `copyErrors` 有出錯處之相對路徑、`code` 與訊息,訊息內之路徑為 `***`(wsemi 遮罩;絕對路徑由 `src`／`tar` 與 `rel` 推得);讀設定檔失敗、輸入型別不符(此時尚無 `logFd`)與 `backupFolder` 不寫日誌;很短之密碼會使日誌字串值內其他相同字元一併遮蔽(鍵與結構不受影響);`pw` 為可偵測之 Proxy 者整份日誌之字串值皆為 `***`(fail-closed);布林型之 `pw` 不遮蔽;同秒同類別之兩份日誌互相覆寫之既有限制(下方),因不認得之 `func` 亦寫錯誤日誌而略增發生機會。
 - 指令列缺設定檔路徑時印 `invalid file path for settings`、離開碼 0;不認得之 `func` 呼叫仍 resolve、離開碼 0(`api-compile-sea` S3、`api-cli` C07 釘住現況)。
 - 7-Zip 執行失敗者回其輸出(`code[N]:`,含路徑);2026-12-09 裁示維持。
-- `backupFolder` 之 `opt.pre` 給非字串視為空字串(影響產出檔名與清理範圍);未改。
 - 建置時 `postject` 印出 `warning: The signature seems corrupted!`:node.exe 之簽章因注入而失效,不影響執行(經驗 5);未做簽章移除。
 - 執行檔約 94 MB,為 `pkg` 版(約 38 MB)之 2.5 倍(內嵌完整 node);未做壓縮。
 - 其他平台(Linux、macOS)之執行檔未支援,與先前之 `pkg -t win` 一致。
 - 錯誤日誌第一段之格式:錯誤為 `Error` 物件者只寫出其可列舉欄位(無此類欄位者為 `{}`),`message` 見其後之排錯行;未改。
 - 壓縮密碼含 NUL 字元者通過型別檢查,於啟動 7-Zip 時才以 `invalid args[N]: must not contain a NUL character` 失敗(此時目標之上層資料夾已建立,無壓縮檔);未改。
 - 7-Zip 子程序無逾時:`path7zexe` 所指程式不結束時呼叫不落定;改以會印出引數之程式充作 `path7zexe` 者,其輸出內之密碼不遮蔽;皆未改(7-Zip 本身不印密碼)。
-- 來源之存在檢查(wsemi `fsIsFile`、`fsIsFolder`)把查詢失敗(如權限不足)當成不存在,回 `invalid src: must be an existing …`;未改。
+- 來源之存在檢查(`src/getSrcReal.mjs`,底層為 wsemi `fsIsFile`、`fsIsFolder`)把查詢失敗(如權限不足)當成不存在,回 `invalid src: must be an existing …`;未改。
 - 設定之鍵名拼錯(如 `password`、`PW`)不提示,產出之壓縮檔未加密;`unzip` 步驟不收 `pw`,加密之壓縮檔無法以本套件解開;皆未改。
 - `path7zexe` 沿用至下一次呼叫(w-zip 模組單例,R10 已知限制)。
 - `backupFolder` 之 `opt.format` 非 `YYYYMMDD` 時,本函數產出之檔不會被清理(R7 已知限制)。
 - `backupFolder` 之當日壓縮檔已存在時整段略過(含過期清理);未改。
 - 清理之回報以 `, ` 串接 `invalid fnt[...]`,檔名含 `]` 或 `, ` 時清單無法機械解析;未改。
 - 同一秒、同類別、同日誌夾之兩份日誌互相覆寫(檔名只到秒);未改。
-- `dayLimit` 給 `Infinity` 通過檢查(結果為不刪任何檔);未改。
 - README〈Example〉之 `then =>` 輸出樣例與現行訊息格式不一致(缺步驟名前綴);未改。
-- 僅 POSIX 能建立之檔名案(K20、B09)於 Windows 略過,只在 CI(ubuntu)執行,尚未跑過。
-- `dist/w-backup.umd.js` 已於最後一次 `src/` 改動(8c8a50f)之後重建(946ccab、a804059,1.0.106),含 `pw` 非字串即拒絕、固定錯誤訊息、排錯日誌(`deleteErrors`);`bin/wb.exe`(不入版控,由 `src/compile.js` 內嵌 `dist/` 建置)之修改時間與 a804059 之重建相同。2026-12-10 之 `copyErrors`(第 1043 項,未發布)尚未進 `dist/` 與 `bin/wb.exe`,下次發布重建後才生效。`fdTar` 檢查在 `src/backupFolder.mjs`,不在 `dist/` 之打包範圍(打包入口 `src/WBackup.mjs` 未引用之)。`test/api-compile-sea.test.mjs` 以 `dist/` 之副本建置,驗不到未發布之函式庫改動。
+- 僅 POSIX 能建立之檔名案(K20、B09)與來源為檔案符號連結之案(L07;Windows 建立檔案符號連結需權限)於本機略過,只在 CI(ubuntu)執行,尚未跑過;檔案連結另有替身案(L08、L16)。
+- 來源為連結時,壓縮檔內最上層為所指處之名稱(w-zip 依所給路徑取名,無指定名稱之選項;2026-12-23 裁示維持)。
+- `level` 無效取 1、`logWhenSuccess`／`logWhenError` 非布林者沿用原值,皆不警告(不影響備份內容與刪除範圍);未改。
+- `dist/w-backup.umd.js` 已於最後一次 `src/` 改動(8c8a50f)之後重建(946ccab、a804059,1.0.106),含 `pw` 非字串即拒絕、固定錯誤訊息、排錯日誌(`deleteErrors`);`bin/wb.exe`(不入版控,由 `src/compile.js` 內嵌 `dist/` 建置)之修改時間與 a804059 之重建相同。`copyErrors`(第 1043 項)已在 1.0.117 之 `dist/` 內;晚於 1.0.117 之改動(第 1498 項)尚未進 `dist/` 與 `bin/wb.exe`,重建後才生效。`fdTar` 檢查在 `src/backupFolder.mjs`,不在 `dist/` 之打包範圍(打包入口 `src/WBackup.mjs` 未引用之)。`test/api-compile-sea.test.mjs` 以 `dist/` 之副本建置,驗不到未發布之函式庫改動。
 
 ## 最近一次驗證
+
+- 2026-12-23(bk1498),版本 1.0.117 之後,wsemi 1.9.123、w-zip 1.0.120、Node 26.15.1,Windows 11:決定刪除範圍之參數改為嚴格、來源與備份資料夾收連結、設定無效之警告、`copyFile` 改用 `fsCopyFile`(第 1498 項)。
+  - 全套 `npm test` 於定稿後跑過(2026-12-23 18:14):193 passing、3 pending、0 failing;略過者為 K20、B09、L07(檔案之符號連結,本機未實測)。
+  - 改動行之機械變異 308 項:殺 293、等價 15(預設值 `null`／`undefined` 互換、必被覆寫之初值、只入訊息或警告之名稱、只作條件之 `catch` 回傳),未處置 0;ESLint 於 `src`、`test` 0 問題。
+  - 修前紅以 HEAD 之 `src/` 鏡像取得:57 案紅;有效設定(兩個範例)改前改後對拍,zip、7z 各 51 項差異 0。
 
 - 2026-12-10,版本 1.0.106(本輪改動尚未發布),wsemi 1.9.112、w-zip 1.0.110、Node 24.22.1,Windows 11:`copyFolder` 之排錯行另記 `copyErrors`(第 1043 項);全套 `npm test` 136 passing、0 failing、2 pending(K20、B09),連跑 2 次皆同;改動行之變異 36/36 轉紅;ESLint 於改動檔 0 問題;修前紅以 HEAD 之 `src/` 鏡像取得(F04、F29 紅,F30 綠)。
 

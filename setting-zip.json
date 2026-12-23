@@ -61,7 +61,6 @@
   {
     "func":"keepFiles",
     "src":"./testData/outputList",
-    "fileType": "zip",
     "format": "YYYY-MM-DD",
     "dayLimit": 60,
   },

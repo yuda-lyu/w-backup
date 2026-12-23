@@ -3,7 +3,7 @@ import genCopyFunLog from '../src/genCopyFunLog.mjs'
 
 
 //需求來源: 第1043項(主控裁示)與規則帳本R14. copyFolder交給wsemi fsCopyFolder之funLog: 依detail{ rel, err }推入{ rel, code, message }; 收集不得拋錯而影響備份流程(讀不到之欄為(unreadable), 整筆失敗即略過)
-//wsemi之呼叫形式: funLog(label, { errType, errCode }, { rel, err }), err為原錯誤之遮罩副本
+//wsemi之呼叫形式: fsCopyFolder為funLog(label, { errType, errCode }, { rel, err }), err為原錯誤之遮罩副本; fsCopyFile之第3引數即該遮罩副本本身
 
 
 let U = '(unreadable)'
@@ -83,6 +83,19 @@ describe('unit-genCopyFunLog', function() {
         let fl = genCopyFunLog(list)
         assert.doesNotThrow(() => fl('label', {}, { rel: 'a', err: { code: 'EPERM', message: 'm' } }))
         assert.strictEqual(list.length, 0)
+    })
+
+    it('G05 細節為錯誤物件本身(fsCopyFile): rel為空字串, code與message取自該錯誤; 讀取拋錯之欄為(unreadable)', function() {
+        let list = []
+        let fl = genCopyFunLog(list)
+        fl('[wsemi fsCopyFile] can not copy file', { errType: 'Error', errCode: 'ENOTDIR' }, Object.assign(new Error('ENOTDIR: not a directory, mkdir \'***\''), { code: 'ENOTDIR' }))
+        fl('label', {}, new TypeError('m'))
+        fl('label', {}, throwGet(Object.assign(new Error('x'), { code: 'EBUSY' }), 'message'))
+        assert.deepStrictEqual(list, [
+            { rel: '', code: 'ENOTDIR', message: 'ENOTDIR: not a directory, mkdir \'***\'' },
+            { rel: '', code: null, message: 'm' },
+            { rel: '', code: 'EBUSY', message: U },
+        ])
     })
 
 })

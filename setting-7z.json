@@ -62,7 +62,6 @@
   {
     "func":"keepFiles",
     "src":"./testData/outputList",
-    "fileType": "7z",
     "format": "YYYY-MM-DD",
     "dayLimit": 60,
   },
