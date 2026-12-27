@@ -70,6 +70,25 @@ function readLogs(logFd) {
 }
 
 
+//zipFail, 以拋出thrown之m7z.zipFolder替身, 依序執行zipFolder步驟與backupFolder, 回傳兩者之結果
+async function zipFail(o, thrown, logFd = '') {
+    let realZipFolder = m7z.zipFolder
+    let log = console.log
+    m7z.zipFolder = () => Promise.reject(thrown)
+    console.log = () => {}
+    try {
+        return [
+            await settle(WBackup([...(logFd === '' ? [] : [{ settings: { logFd } }]), { func: 'zipFolder', src: o.fdSrc, tar: path.join(o.fd, 'z.7z') }])),
+            await settle(backupFolder(o.fdSrc, o.fdTar)),
+        ]
+    }
+    finally {
+        m7z.zipFolder = realZipFolder
+        console.log = log
+    }
+}
+
+
 describe('unit-WBackup-errors', function() {
     this.timeout(30000)
 
@@ -175,7 +194,7 @@ describe('unit-WBackup-errors', function() {
         assert.ok(r.value === 'unsafe fpTar' || r.value === 'invalid fpTar: must be a file or not exist', r.value)
     })
 
-    it('E08 backupFolder: 備份資料夾建立失敗(路徑為既有檔案, 或在檔案之下)reject固定訊息之Error, 後者帶錯誤碼, 不壓縮, 該檔不變', async function() {
+    it('E08 backupFolder: 備份資料夾建立失敗(路徑為既有檔案, 或在檔案之下)reject固定訊息之Error, 皆帶錯誤碼, 不壓縮, 該檔不變', async function() {
         let o = mk('e08')
         let fpBlock = path.join(o.fd, 'block.txt')
         fs.writeFileSync(fpBlock, 'block', 'utf8')
@@ -200,7 +219,7 @@ describe('unit-WBackup-errors', function() {
             assert.strictEqual(r.value.message, 'failed to create fdTar', `[${i}]`)
             assert.ok(!('path' in r.value) && !('dest' in r.value), `[${i}] 不帶路徑`)
         }
-        assert.strictEqual(rs[0].value.code, undefined, '既有檔案: 非系統錯誤, 無錯誤碼')
+        assert.strictEqual(rs[0].value.code, 'ENOTDIR', '既有檔案')
         assert.strictEqual(rs[1].value.code, codeMkdir(path.join(fpBlock, 'sub')), '在檔案之下: 系統錯誤之碼')
         assert.strictEqual(n, 0)
         assert.strictEqual(fs.readFileSync(fpBlock, 'utf8'), 'block')
@@ -315,6 +334,45 @@ describe('unit-WBackup-errors', function() {
         assert.ok(r.value instanceof Error, String(r.value))
         assert.ok(/^E[A-Z]+$/.test(r.value.code), String(r.value.code)) //錯誤碼隨平台而異
         assertFixed(r, r.value.code)
+    })
+
+    it('E15 帶code之錯誤: 訊息為「invalid <參數>: 」起首之固定訊息者保留訊息, 其餘改固定詞彙; 皆只帶code(步驟與backupFolder)', async function() {
+        let o = mk('e15')
+        let fixed = 'invalid fpTar: must be a file or not exist'
+        for (let [thrown, message, code] of [
+            [Object.assign(new Error(fixed), { code: 'EISDIR', path: o.fdSrc, leftovers: [o.fdSrc] }), fixed, 'EISDIR'],
+            [Object.assign(new Error(`EINVAL: invalid argument, open '${o.fdSrc}'`), { code: 'EINVAL', path: o.fdSrc }), 'operation failed (code EINVAL)', 'EINVAL'],
+            [Object.assign(new Error(`EPERM: x\ninvalid fpTar: ${o.fdSrc}`), { code: 'EPERM' }), 'operation failed (code EPERM)', 'EPERM'],
+            [Object.assign(new Error(`invalid path ${o.fdSrc}: x`), { code: 'ENOENT' }), 'operation failed (code ENOENT)', 'ENOENT'],
+            [Object.assign(new Error('failed to replace fpTar'), { code: 'EBUSY', leftovers: [`${o.fdSrc}.wzip-tmp-1`] }), 'operation failed (code EBUSY)', 'EBUSY'],
+        ]) {
+            for (let [i, r] of (await zipFail(o, thrown)).entries()) {
+                let label = `[${i}] ${thrown.message}`
+                assert.ok(r.ok === false && r.value instanceof Error, label)
+                assert.strictEqual(r.value.message, message, label)
+                assert.deepStrictEqual({ ...r.value }, { code }, label)
+            }
+        }
+    })
+
+    it('E16 w-zip之錯誤帶leftovers(殘留項目之絕對路徑)而無code: 回傳只留固定訊息, 路徑只寫錯誤日誌; 沒有leftovers者原樣回傳', async function() {
+        let o = mk('e16')
+        let left = path.join(o.fdTar, '.wzip-old-1-z.7z')
+        let thrown = Object.assign(new Error('failed to replace fpTar'), { leftovers: [left] })
+        let logFd = path.join(o.fd, 'log')
+        for (let [i, r] of (await zipFail(o, thrown, logFd)).entries()) {
+            assert.ok(r.ok === false && r.value instanceof Error, `[${i}]`)
+            assert.strictEqual(r.value.message, 'failed to replace fpTar', `[${i}]`)
+            assert.deepStrictEqual(Object.getOwnPropertyNames(r.value).sort(), ['message', 'stack'], `[${i}]`)
+        }
+        assert.deepStrictEqual(thrown.leftovers, [left], '原錯誤不變')
+        let logs = readLogs(logFd)
+        assert.strictEqual(logs.length, 1)
+        assert.deepStrictEqual(JSON.parse(logs[0].split('\n').slice(0, -1).join('\n')).leftovers, [left]) //末行為排錯行
+        let plain = new Error('failed to replace fpTar')
+        for (let [i, r] of (await zipFail(o, plain)).entries()) {
+            assert.ok(r.ok === false && r.value === plain, `[${i}] 原樣回傳`)
+        }
     })
 
 })

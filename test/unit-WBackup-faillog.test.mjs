@@ -827,8 +827,9 @@ describe('unit-WBackup-faillog', function() {
         let fpBlock = path.join(o.fdTar, 'lv1', name) //目標內與來源子資料夾同名之檔
         fs.mkdirSync(path.dirname(fpBlock), { recursive: true })
         fs.writeFileSync(fpBlock, 'block', 'utf8')
-        let code = codeMkdirOn(fpBlock)
-        assert.ok(/^E[A-Z]+$/.test(code), code)
+        let code = 'ENOTDIR' //上層有一段為檔案: wsemi各平台一律為此碼
+        let codeRaw = codeMkdirOn(fpBlock) //原生碼, 只見於copyErrors
+        assert.ok(/^E[A-Z]+$/.test(codeRaw), codeRaw)
 
         let outs = []
         let saved = { log: console.log, info: console.info, warn: console.warn, error: console.error }
@@ -858,8 +859,8 @@ describe('unit-WBackup-faillog', function() {
         assert.strictEqual(d.copyErrors.length, 1)
         assert.deepStrictEqual(Object.keys(d.copyErrors[0]), ['rel', 'code', 'message'])
         assert.strictEqual(d.copyErrors[0].rel, 'lv1/k_***')
-        assert.strictEqual(d.copyErrors[0].code, code)
-        assert.ok(d.copyErrors[0].message.startsWith(`${code}: `) && d.copyErrors[0].message.includes('mkdir'), d.copyErrors[0].message)
+        assert.strictEqual(d.copyErrors[0].code, codeRaw)
+        assert.ok(d.copyErrors[0].message.startsWith(`${codeRaw}: `) && d.copyErrors[0].message.includes('mkdir'), d.copyErrors[0].message)
 
         //排錯行只寫入錯誤日誌: 主控台只有日誌位置之通報
         assert.deepStrictEqual(outs.map((v) => v[0]), ['log'], JSON.stringify(outs))
@@ -880,15 +881,23 @@ describe('unit-WBackup-faillog', function() {
         assert.strictEqual(lines.length, 2, lines.join('\n'))
         assert.deepStrictEqual(JSON.parse(lines[1]), { step: 'copyFile', src: o.none, tar: tarX, error: msgFile })
 
-        //固定訊息之失敗(目標在來源之內, 來源不存在): wsemi不交診斷, 無copyErrors
-        for (let [key, src, tar, msg] of [
-            ['overlap', o.fdSrc, path.join(o.fdSrc, 'inner'), 'invalid fpTar: must not be the same as, inside, or contain fpSrc'],
-            ['nofolder', o.none, path.join(o.fdTar, 'n'), msgFolder],
+        //固定訊息之失敗(目標在來源之內者為帶code之Error, 訊息原樣; 來源不存在者為字串): wsemi不交診斷, 無copyErrors
+        for (let [key, src, tar, msg, code] of [
+            ['overlap', o.fdSrc, path.join(o.fdSrc, 'inner'), 'invalid fpTar: must not be the same as, inside, or contain fpSrc', 'EINVAL'],
+            ['nofolder', o.none, path.join(o.fdTar, 'n'), msgFolder, ''],
         ]) {
             let { r, logFd } = await runStep(o, key, { func: 'copyFolder', src, tar })
-            assert.deepStrictEqual(r, { ok: false, value: msg }, key)
+            assert.strictEqual(r.ok, false, key)
+            if (code === '') {
+                assert.strictEqual(r.value, msg, key)
+            }
+            else {
+                assert.ok(r.value instanceof Error, key)
+                assert.strictEqual(r.value.message, msg, key)
+                assert.deepStrictEqual({ ...r.value }, { code }, key)
+            }
             let { d } = checkLog(logFd, { step: 'copyFolder', src, tar }, key)
-            assert.deepStrictEqual(d, { step: 'copyFolder', src, tar, error: msg }, key)
+            assert.deepStrictEqual(d, { step: 'copyFolder', src, tar, error: code === '' ? msg : { code, message: msg } }, key)
         }
     })
 

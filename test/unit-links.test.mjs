@@ -336,12 +336,15 @@ describe('unit-links', function() {
         assert.strictEqual(calls.length, 0)
     })
 
-    it('L15 來源內部之連結不收: copyFolder遇任何連結拒絕; zipFolder遇資料夾連結由w-zip拒絕(皆不啟動7-Zip)', async function() {
+    it('L15 來源內部之連結不收: copyFolder遇任何連結拒絕(wsemi之固定訊息, 帶code); zipFolder遇資料夾連結由w-zip拒絕(皆不啟動7-Zip)', async function() {
         let o = mk('l15')
         Object.assign(m7z, real7z)
         mkLink(o.fd, path.join(o.fdReal, 'inner'))
         for (let src of [o.fdReal, o.lnk]) {
-            assert.deepStrictEqual(await settle(() => WBackup([{ func: 'copyFolder', src, tar: path.join(o.fd, 'cp') }])), { ok: false, value: 'invalid fpSrc: must not contain a link' })
+            let r = await settle(() => WBackup([{ func: 'copyFolder', src, tar: path.join(o.fd, 'cp') }]))
+            assert.ok(r.ok === false && r.value instanceof Error, String(r.value))
+            assert.strictEqual(r.value.message, 'invalid fpSrc: must not contain a link')
+            assert.deepStrictEqual({ ...r.value }, { code: 'EINVAL' })
             assert.deepStrictEqual(await settle(() => WBackup([{ func: 'zipFolder', src, tar: path.join(o.fd, 'z.7z') }])), { ok: false, value: 'invalid fpSrc: must not contain a link to a folder or a broken link' })
         }
         assert.ok(!fs.existsSync(path.join(o.fd, 'cp')) && !fs.existsSync(path.join(o.fd, 'z.7z')))

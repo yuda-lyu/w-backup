@@ -12,7 +12,7 @@
 | `src/checkSteps.mjs`(執行前檢查、各步驟可用之鍵) | `test/unit-WBackup-check.test.mjs`、`test/unit-WBackup-faillog.test.mjs`(F08～F10、F14、F17、F18、F22、F27)、`test/unit-WBackup-errors.test.mjs`(E12、E13)、`test/api-cli.test.mjs`(C07);改可用鍵者同改 README〈各步驟可用之鍵〉 |
 | `src/WBackup.mjs` | `test/unit-WBackup-check.test.mjs`、`test/unit-WBackup-settings.test.mjs`、`test/unit-WBackup-copyFile.test.mjs`、`test/unit-keep-params.test.mjs`、`test/unit-links.test.mjs`、`test/unit-WBackup-log.test.mjs`、`test/unit-WBackup-params.test.mjs`、`test/unit-WBackup-pw.test.mjs`、`test/unit-WBackup-errors.test.mjs`、`test/unit-WBackup-faillog.test.mjs`、`test/api-cli.test.mjs`、`test/unit-keepFiles-format.test.mjs`(K16、K16c);改 JSDoc 或 README 之範例者另把範例原文抽出實跑一次(只改 import 來源,於暫存夾) |
 | `src/backupFolder.mjs` | `test/unit-backupFolder.test.mjs`、`test/unit-keep-params.test.mjs`、`test/unit-links.test.mjs`、`test/unit-WBackup-pw.test.mjs`(W07～W09、Z01)、`test/unit-WBackup-errors.test.mjs`(E04、E08、E09) |
-| `src/toFixedErr.mjs` | `test/unit-WBackup-errors.test.mjs` |
+| `src/toFixedErr.mjs` | `test/unit-WBackup-errors.test.mjs`、`test/unit-links.test.mjs`(L15)、`test/unit-WBackup-faillog.test.mjs`(F30) |
 | `src/genCopyFunLog.mjs` | `test/unit-genCopyFunLog.test.mjs`、`test/unit-WBackup-faillog.test.mjs`(F04、F29、F30)、`test/unit-WBackup-copyFile.test.mjs`(Y06、Y07) |
 | `src/getSrcReal.mjs` | `test/unit-links.test.mjs` |
 | `test/tools/linkTools.mjs`(建立與拆除連結之共用工具) | `test/unit-links.test.mjs` |
@@ -86,12 +86,15 @@
 - 規則:
   - 本套件之拒絕訊息用固定詞彙:`invalid step: must be a plain object`、`invalid func`、`invalid key of step`(執行前檢查,R17;不帶 `func` 之值、鍵名與第幾步,後二者只寫錯誤日誌)、`invalid src: must be a non-empty string`、`invalid tar: must be a non-empty string`、`invalid src: must be an existing file`、`invalid src: must be an existing folder`、`invalid dayLimit: must be a positive integer`、`invalid opt: must be a readable object`、`invalid opt.<鍵>: must be …`(wsemi `getOptReader` 所產)、`invalid fdTar: must be …`、`failed to create fdTar`(`Error`,系統錯誤者帶 `code`)、`invalid fdSrc: must be an existing folder`(`backupFolder` 之來源不是資料夾即 reject,不回 `success`)、`invalid inp: must be a valid JSON5 file (line L, column C)`(解析錯誤不帶檔案內容:內容可能含密碼)。
   - 回傳值中之 Node 原生錯誤(含依賴元件拋出者)經 `src/toFixedErr.mjs` 改 `operation failed (code X)`(只帶 `code`);套用處為 `WBackup` 之最終 catch 與 `backupFolder` 之 `m7z.zipFolder`。日誌記原錯誤。`toFixedErr` 不得拋錯(拋錯即回傳之 Promise 永不落定)。
+    - 帶 `code` 而 `message` 符合 `/^invalid [^\s:]+: /` 者(wsemi 1.9.128 起,狀態不合之固定訊息為帶 `code` 之 `Error`,如 `copyFolder` 來源含連結)保留 `message`,只帶 `code`。該訊息不含路徑;樣式須釘住起首、不加 `m` 旗標,不得放寬為「有 code 即保留訊息」。
+    - 不帶字串 `code` 而有 `leftovers`(w-zip 附加之殘留項目絕對路徑)者只留 `message`;路徑只在日誌第一段。沒有 `leftovers` 者原樣回傳。
+    - 上層有一段為檔案者之碼一律為 `ENOTDIR`、`copyFile` 之 `tar` 為既有資料夾者為 `EISDIR`(wsemi 正規化);`copyErrors` 之 `code` 為原生碼,兩者可不同,測試不得以同一變數斷言。
   - 清理之刪除失敗:回傳值 `failed to delete file[檔名] (code X)`;完整路徑與原生錯誤只進日誌(R14)。
   - 回傳清單之各項亦屬回傳值:沒有錯誤項(不合者整次拒絕,R17);警告項為 `warning: …` 之固定訊息(R10),不帶值與路徑。
   - 不在此限(現況維持):7-Zip 子程序之輸出(`code[N]:`,含路徑)、w-zip 之固定字串、清理之 `invalid fnt[主名]`、`invalid format: …`／`input path is not file`／`input is not a string …`、成功訊息(`done: <路徑>` 等)。
 - 判準:新增之 reject 與回傳清單中之警告項不得串接路徑或輸入值;新增之檔案系統呼叫其錯誤須經上述邊界回傳。
 - 盤點指令:`git grep -nE "reject\(|errs\.push|msg\.push|warn\(" -- src`,逐一核對引數(註解區之舊實作除外);`git grep -nE "^[^/]*reject\([^)]*\+" -- src` 應 0 處。
-- 測試:`test/unit-WBackup-errors.test.mjs`(E01～E14)、`test/unit-WBackup-params.test.mjs`(P05)、`test/unit-WBackup-log.test.mjs`(L02、L13)、`test/unit-keep-params.test.mjs`(O04、R02 等以獨特字樣輸入斷言不外洩)。
+- 測試:`test/unit-WBackup-errors.test.mjs`(E01～E16;E15、E16 為 `toFixedErr`,經步驟與 `backupFolder` 兩處)、`test/unit-links.test.mjs`(L15)、`test/unit-WBackup-faillog.test.mjs`(F29、F30)、`test/unit-WBackup-copyFile.test.mjs`(Y06～Y08)、`test/unit-WBackup-params.test.mjs`(P05)、`test/unit-WBackup-log.test.mjs`(L02、L13)、`test/unit-keep-params.test.mjs`(O04、R02 等以獨特字樣輸入斷言不外洩)。
 
 ### R14 失敗時錯誤日誌另記排錯資訊,且不含密碼
 

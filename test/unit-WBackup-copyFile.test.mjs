@@ -122,29 +122,51 @@ describe('unit-WBackup-copyFile', function() {
         assert.ok(!fs.existsSync(tar))
     })
 
-    it('Y06 目標之上層為檔案: 固定詞彙加錯誤碼, 該檔不變; 排錯行含路徑與原錯誤', async function() {
+    it('Y06 目標之上層為檔案: 固定詞彙加錯誤碼(各平台皆ENOTDIR), 該檔不變; 排錯行含路徑與原錯誤', async function() {
         let o = mk('y06')
         let block = path.join(o.fd, 'block')
         fs.writeFileSync(block, 'block', 'utf8')
         let logFd = path.join(o.fd, 'log')
         let tar = path.join(block, 'b.txt')
         let r = await copy(o.src, tar, { logFd })
-        let code = codeOf(() => fs.mkdirSync(block, { recursive: true }))
+        let code = 'ENOTDIR'
+        let codeRaw = codeOf(() => fs.mkdirSync(block, { recursive: true })) //原生碼, 只見於copyErrors
         checkCode(r, code)
         assert.strictEqual(fs.readFileSync(block, 'utf8'), 'block')
         let lines = fs.readFileSync(path.join(logFd, fs.readdirSync(logFd)[0]), 'utf8').split('\n')
         let d = JSON.parse(lines[lines.length - 1])
         let { message } = d.copyErrors[0]
-        assert.deepStrictEqual(d, { step: 'copyFile', src: o.src, tar, error: { code, message: `operation failed (code ${code})` }, copyErrors: [{ rel: '', code, message }] })
-        assert.ok(message.startsWith(`${code}: `), message)
+        assert.deepStrictEqual(d, { step: 'copyFile', src: o.src, tar, error: { code, message: `operation failed (code ${code})` }, copyErrors: [{ rel: '', code: codeRaw, message }] })
+        assert.ok(message.startsWith(`${codeRaw}: `), message)
     })
 
-    it('Y07 目標為既有資料夾: 固定詞彙加錯誤碼, 該資料夾不變', async function() {
+    it('Y07 目標為既有資料夾: 固定詞彙加錯誤碼(各平台皆EISDIR), 該資料夾不變', async function() {
         let o = mk('y07')
         let tar = path.join(o.fd, 'dir')
         fs.mkdirSync(tar)
-        checkCode(await copy(o.src, tar), codeOf(() => fs.copyFileSync(o.src, tar)))
+        checkCode(await copy(o.src, tar), 'EISDIR')
         assert.deepStrictEqual(fs.readdirSync(tar), [])
+    })
+
+    it('Y08 Windows: 目標之名稱以點或空白結尾, 或為不含副檔名之保留名(任一層)者拒絕, 不建立任何項目; 含副檔名者照常; copyFolder同', async function() {
+        if (process.platform !== 'win32') {
+            this.skip()
+        }
+        let o = mk('y08')
+        let msg = 'invalid fpTar: must not contain a name that is reserved on Windows or ends with a dot or space'
+        for (let n of ['b.txt.', 'b.txt ', 'nul', 'COM1', 'sub./b.txt', 'nul/b.txt']) {
+            assert.deepStrictEqual(await copy(o.src, `${o.fd}/${n}`), { ok: false, value: msg }, n)
+        }
+        let fdSrc = path.join(o.fd, 'src')
+        fs.mkdirSync(fdSrc)
+        fs.writeFileSync(path.join(fdSrc, 'c.txt'), 'c', 'utf8')
+        for (let n of ['cp.', 'nul', 'sub /cp']) {
+            let r = await WBackup([{ func: 'copyFolder', src: fdSrc, tar: `${o.fd}/${n}` }]).then(() => 'resolved', (err) => err)
+            assert.strictEqual(r, msg, n)
+        }
+        assert.deepStrictEqual(fs.readdirSync(o.fd).sort(), ['a.txt', 'src'])
+        assert.strictEqual((await copy(o.src, path.join(o.fd, 'con.txt'))).ok, true)
+        assert.strictEqual(fs.readFileSync(path.join(o.fd, 'con.txt'), 'utf8'), 'a-y08')
     })
 
 })

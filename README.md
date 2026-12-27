@@ -176,11 +176,14 @@ console.log(msg)
 - `invalid fpTar: must be a file path`,`invalid fpTar: must not contain a NUL character`,`invalid fpSrc: must be a file path`:`copyFile`之`tar`或`src`指不出檔名(以分隔字元結尾,`tar`末段為`.`或`..`)或含NUL字元.
 - `input is not a string for path of json file or not an array for settings`:輸入不是設定檔路徑,也不是非空陣列;設定檔之內容不是非空陣列者同.
 - `invalid step: must be a plain object`,`invalid func`,`invalid key of step`:執行前檢查不合,一步都未執行,見〈各步驟可用之鍵〉.
+- `invalid fpSrc: must not contain a link`,`invalid fpTar: must not be the same as, inside, or contain fpSrc`:`copyFolder`之來源內有連結,或`tar`與來源重疊;為帶`code`屬性(`EINVAL`)之`Error`.
+- `invalid fpTar: must not contain a name that is reserved on Windows or ends with a dot or space`:Windows上`copyFile`,`copyFolder`之`tar`有任一層名稱以點或空白結尾,或為不含副檔名之保留名(如`nul`,`com1`;`con.txt`可用).
 - `operation failed (code 錯誤碼)`:檔案系統錯誤,例如`ENOENT`,`EACCES`;`unzip`步驟回字串,其餘回帶`code`屬性之`Error`.
+- `failed to replace fpTar`等由`w-zip`產生之固定訊息:壓縮或解壓失敗;帶錯誤碼者改為上一項之形式.失敗而有暫存或原壓縮檔之備份清不掉時,`w-zip`於錯誤附上其絕對路徑,回傳值不含該路徑,只寫錯誤日誌;`backupFolder`沒有日誌,請於目標旁查名稱含`.wzip-tmp-`,`.wzip-old-`者.
 - `invalid inp: must be a valid JSON5 file (line 行, column 列)`:設定檔解析失敗.
 - `invalid pw: must be a string`:步驟之`pw`不是字串.
 - `backupFolder`:`invalid fdSrc: must be an existing folder`,`invalid fdTar: must be a non-empty string`,`invalid fdTar: must not contain a NUL character`,`invalid opt: must be a readable object`,`invalid opt.pw: must be a string`,`invalid opt.dayLimit: must be a positive integer`,`invalid opt.pre: must be a string that makes a single file name (...)`,`invalid opt.format: must be a readable string`(讀取`format`即拋錯).
-- `failed to create fdTar`:`backupFolder`建立不了`fdTar`,為`Error`,系統錯誤者帶`code`屬性(`fdTar`本身為既有檔案者不帶);不壓縮.
+- `failed to create fdTar`:`backupFolder`建立不了`fdTar`,為`Error`,帶`code`屬性(`fdTar`本身為既有檔案,或在檔案之下者為`ENOTDIR`;Windows上名稱不合者不帶);不壓縮.
 - `keepFiles(fdSrc, dayLimit, opt)`(以`w-backup/src/keepFiles.mjs`匯入)另有`invalid opt: must be a readable object`,`invalid opt.funParseFileName: must be a function`.
 - 7-Zip執行失敗者回7-Zip之輸出訊息(`code[離開碼]: ...`),其內含路徑.
 
@@ -222,6 +225,24 @@ path/to/wb.exe path/to/setting.json
 離開碼(`node src/compile.js`相同):全部步驟完成為`0`,結果清單(含警告)印至stdout;呼叫失敗(執行前檢查不合,任一步驟失敗,或設定檔讀不到、解析失敗)為`1`,失敗訊息印至stderr,內容同函式庫回傳之訊息.未給設定檔路徑者亦為`1`,`invalid file path for settings`印至stderr.
 
 ## Breaking changes
+
+### Error codes of `copyFile`, `copyFolder` and `fdTar`, and names not allowed on Windows (from `wsemi` 1.9.128)
+Applies to the release after 1.0.119.
+
+| Case | Before | After |
+| --- | --- | --- |
+| `copyFolder`: the source contains a link, or `tar` is the same as, inside or contains the source | rejected with a string | rejected with an `Error` of the same message, with `code` `EINVAL` |
+| `copyFile`, `copyFolder`: a parent of `tar` is a file | `operation failed (code EEXIST)` or `ENOTDIR`, depending on platform and depth | always `operation failed (code ENOTDIR)` |
+| `copyFile`: `tar` is an existing folder | `operation failed (code EPERM)` on Windows | `operation failed (code EISDIR)` |
+| `backupFolder`: `fdTar` is an existing file | `failed to create fdTar` without `code` | the same message with `code` `ENOTDIR` |
+| Windows: a name in `tar` of `copyFile` or `copyFolder` ends with a dot or a space, or is a reserved name without an extension (`nul`, `com1`) | written, but most other programs can not open or delete it | rejected with `invalid fpTar: must not contain a name that is reserved on Windows or ends with a dot or space`; nothing is created |
+| Windows: such a name in `fdTar` of `backupFolder` | the same | `failed to create fdTar` without `code`; nothing is created |
+| Windows: such a name in `logFd` | the log was written there | the steps run as before, no log is written, and the reason is printed to the console |
+
+- **What to do**: code that compares the value rejected by `copyFolder` with a string should read the message of the `Error` too. Change the names that are not allowed on Windows.
+- **Error log**: `error` of these `copyFolder` failures is now `{ code, message }` (it was the message only). `code` in `copyErrors` is still the original system error, so it may differ from the returned one (such as `EEXIST` and `ENOTDIR`).
+- **Items left by a failed compression**: a newer `w-zip` lists the absolute paths of the items it could not remove in `leftovers` of its error. They are not part of the returned error; see `logFd`, or look for names containing `.wzip-tmp-` or `.wzip-old-` next to the target.
+- **Executable**: `bin/wb.exe` must be rebuilt to get these changes.
 
 ### All steps are checked before anything runs
 Applies to the release after 1.0.118.
