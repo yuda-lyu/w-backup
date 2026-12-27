@@ -178,7 +178,7 @@ console.log(msg)
 - `invalid step: must be a plain object`,`invalid func`,`invalid key of step`:執行前檢查不合,一步都未執行,見〈各步驟可用之鍵〉.
 - `invalid fpSrc: must not contain a link`,`invalid fpTar: must not be the same as, inside, or contain fpSrc`:`copyFolder`之來源內有連結,或`tar`與來源重疊;為帶`code`屬性(`EINVAL`)之`Error`.
 - `invalid fpTar: must not contain a name that is reserved on Windows or ends with a dot or space`:Windows上`copyFile`,`copyFolder`之`tar`有任一層名稱以點或空白結尾,或為不含副檔名之保留名(如`nul`,`com1`;`con.txt`可用).
-- `operation failed (code 錯誤碼)`:檔案系統錯誤,例如`ENOENT`,`EACCES`;`unzip`步驟回字串,其餘回帶`code`屬性之`Error`.
+- `operation failed (code 錯誤碼)`:檔案系統錯誤,例如`ENOENT`,`EACCES`;為帶`code`屬性之`Error`.
 - `failed to replace fpTar`等由`w-zip`產生之固定訊息:壓縮或解壓失敗;帶錯誤碼者改為上一項之形式.失敗而有暫存或原壓縮檔之備份清不掉時,`w-zip`於錯誤附上其絕對路徑,回傳值不含該路徑,只寫錯誤日誌;`backupFolder`沒有日誌,請於目標旁查名稱含`.wzip-tmp-`,`.wzip-old-`者.
 - `invalid inp: must be a valid JSON5 file (line 行, column 列)`:設定檔解析失敗.
 - `invalid pw: must be a string`:步驟之`pw`不是字串.
@@ -225,6 +225,17 @@ path/to/wb.exe path/to/setting.json
 離開碼(`node src/compile.js`相同):全部步驟完成為`0`,結果清單(含警告)印至stdout;呼叫失敗(執行前檢查不合,任一步驟失敗,或設定檔讀不到、解析失敗)為`1`,失敗訊息印至stderr,內容同函式庫回傳之訊息.未給設定檔路徑者亦為`1`,`invalid file path for settings`印至stderr.
 
 ## Breaking changes
+
+### `unzip`: failures of the file system are `Error` objects (from `w-zip`)
+Applies to the release after 1.0.120.
+
+| Case | Before | After |
+| --- | --- | --- |
+| `unzip`: a failure of the file system, such as a parent of `tar` that is a file | rejected with the string `operation failed (code ENOTDIR)`; in 1.0.120 with the string `Error: failed to replace fpTar`, without the code | rejected with an `Error` with the message `operation failed (code ENOTDIR)` and `code`, like the other steps |
+
+- **What to do**: code that compares the value rejected by `unzip` with a string should read the message of the `Error` too. Failures of 7-Zip itself and fixed messages such as `invalid src: must be an existing file` are still strings.
+- **Error log**: `error` of a compression or extraction that fails in the file system is `{ code, message }` with the fixed message of `w-zip` (such as `failed to replace fpTar`). The location is in `src` and `tar` of the same line.
+- **Executable**: `bin/wb.exe` must be rebuilt to get this change.
 
 ### Error codes of `copyFile`, `copyFolder` and `fdTar`, and names not allowed on Windows (from `wsemi` 1.9.128)
 Applies to the release after 1.0.119.

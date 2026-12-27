@@ -166,7 +166,7 @@ describe('unit-WBackup-errors', function() {
         assert.strictEqual(fs.readFileSync(fpBlock, 'utf8'), 'block')
     })
 
-    it('E06 w-zip之原生錯誤(目標上層為檔案): zipFile, zipFolder回固定Error, unzip回固定字串', async function() {
+    it('E06 w-zip之檔案系統錯誤(目標上層為檔案): zipFile, zipFolder, unzip皆回固定Error並帶錯誤碼', async function() {
         let o = mk('e06')
         let tar = path.join(o.fpSrc, 'sub', 'x.7z')
         let a = await settle(WBackup([{ func: 'zipFile', src: o.fpSrc, tar }]))
@@ -183,7 +183,7 @@ describe('unit-WBackup-errors', function() {
         assertFixed(a, code, 'zipFile')
         assertFixed(b, code, 'zipFolder')
         let c = await settle(WBackup([{ func: 'unzip', src: o.fpSrc, tar: path.join(o.fpSrc, 'sub', 'out') }]))
-        assert.deepStrictEqual(c, { ok: false, value: `operation failed (code ${code})` })
+        assertFixed(c, code, 'unzip')
     })
 
     it('E07 w-zip之固定訊息原樣回傳(目標為既有資料夾)', async function() {

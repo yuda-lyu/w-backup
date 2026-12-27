@@ -103,7 +103,7 @@ async function checkFixed(o, key, step, msg, expected) {
 }
 
 
-//checkNative, 回傳固定詞彙加錯誤碼之失敗: 日誌排錯行含原生錯誤之code與訊息(含路徑)
+//checkNative, w-zip之檔案系統錯誤(目標上層為檔案): 回傳固定詞彙加錯誤碼, 日誌排錯行含code與w-zip之固定訊息(不帶路徑, 位置由src與tar得知)
 async function checkNative(o, key, step, expected) {
     let { r, logFd } = await runStep(o, key, step, later(o))
     assert.strictEqual(r.ok, false, key)
@@ -112,8 +112,7 @@ async function checkNative(o, key, step, expected) {
     let { d, head } = checkLog(logFd, expected, key)
     assert.strictEqual(JSON.parse(head).code, r.value.code, `${key}: 原有日誌內容為原生錯誤`)
     assert.strictEqual(d.error.code, r.value.code, `${key}: error.code`)
-    assert.ok(typeof d.error.message === 'string' && d.error.message.startsWith(`${r.value.code}: `), `${key}: ${d.error.message}`)
-    assert.ok(d.error.message.includes(path.join(o.fpSrc, 'sub')), `${key}: 原訊息含失敗之路徑: ${d.error.message}`)
+    assert.strictEqual(d.error.message, 'failed to replace fpTar', key)
     return d
 }
 
@@ -192,14 +191,9 @@ describe('unit-WBackup-faillog', function() {
         let tar = path.join(o.fdTar, 'out')
         await checkFixed(o, 'nofile', { func, src: o.none, tar }, msgFile, { step: func, src: o.none, tar })
 
-        //w-zip把原生錯誤轉為字串者: 回固定字串, 日誌留原字串
         let tarBad = path.join(o.fpSrc, 'sub', 'out')
-        let { r, logFd } = await runStep(o, 'native', { func, src: o.fpSrc, tar: tarBad })
-        let code = codeUnderFile(o.fpSrc)
-        assert.ok(code !== '')
-        assert.deepStrictEqual(r, { ok: false, value: `operation failed (code ${code})` })
-        let { d } = checkLog(logFd, { step: func, src: o.fpSrc, tar: tarBad }, 'native')
-        assert.ok(d.error.startsWith(`Error: ${code}: `), d.error)
+        let d = await checkNative(o, 'native', { func, src: o.fpSrc, tar: tarBad }, { step: func, src: o.fpSrc, tar: tarBad })
+        assert.strictEqual(d.error.code, codeUnderFile(o.fpSrc))
 
         await check7z(o, 'unzip', { func, src: o.fpSrc, tar }, { step: func, src: o.fpSrc, tar })
     })

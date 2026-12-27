@@ -45,6 +45,8 @@
 
 ## 最近一次驗證
 
+- 2026-12-27,版本 1.0.120 之後,wsemi 1.9.128、w-zip 1.0.123、7-Zip 26.01、Node 26,Windows 11:w-zip 之檔案系統錯誤一律為帶 `code` 之 `Error`,`unzip` 與其他步驟同。整套 `npm test`:210 passing、0 failing、3 pending(K20、B09、L07)。
+
 - 2026-12-26,版本 1.0.119 之後,以 wsemi 1.9.128 之原始碼(載入時導向,非安裝版)、w-zip 1.0.121、Node 26,Windows 11:錯誤碼與固定訊息之配合。
   - 全部 18 個測試檔循序跑過:210 passing、0 failing、3 pending(K20、B09、L07);`toFixedErr` 之手寫變異 9 項全數轉紅;修前紅為 L15、F30、E15、E16。`leftovers` 以替身驗證(w-zip 1.0.121 尚無此欄位)。
 
