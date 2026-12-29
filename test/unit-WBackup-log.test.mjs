@@ -3,6 +3,7 @@ import path from 'path'
 import assert from 'assert'
 import fsCreateFolder from 'wsemi/src/fsCreateFolder.mjs'
 import getErrorMessage from 'wsemi/src/getErrorMessage.mjs'
+import m7z from 'w-zip/src/m7z.mjs'
 import WBackup from '../src/WBackup.mjs'
 
 
@@ -263,6 +264,57 @@ describe('unit-WBackup-log', function() {
         assert.strictEqual(o.r.state, 'resolved')
         assert.deepStrictEqual(written, [])
         assert.deepStrictEqual(o.out.filter((s) => s.startsWith('output ')), [`output success failed: ${getErrorMessage(reason)}`])
+    })
+
+    it('L14 設定步驟寫在失敗步驟之後: 仍以其日誌設定寫錯誤日誌; 其後有多個者取第一個給了logFd者, 不套用path7zexe', async function() {
+        let fd = mk('l14')
+        let bad = { func: 'copyFile', src: path.join(fd, 'none.txt'), tar: path.join(fd, 'c.txt') }
+        let at = (n) => path.join(fd, n)
+        let n = 0
+        let setProg = m7z.setProg
+        m7z.setProg = () => {
+            n++
+            return { success: 'done' }
+        }
+        try {
+            for (let [key, inp, expected] of [
+                ['a', [bad, { settings: { logFd: at('a1'), path7zexe: at('a.txt') } }], ['a1']],
+                ['b', [bad, { settings: { logWhenSuccess: true } }, { settings: { logFd: at('b1') } }, { settings: { logFd: at('b2') } }], ['b1']],
+                ['c', [bad, { settings: { logWhenError: false } }, { settings: { logFd: at('c1') } }], []], //其前之設定步驟已關閉錯誤日誌
+                ['d', [bad, { settings: { logFd: at('d1') } }, { settings: { logWhenError: false } }], ['d1']], //已取得logFd即止, 再後者不採用
+                ['e', [bad, { settings: 5 }, { settings: { logFd: '' } }, { settings: { logFd: at('e1') } }], ['e1']],
+                ['f', [bad, { settings: { logFd: 5 } }, { settings: { logFd: at('f1') } }], []], //給了而無效者不寫日誌
+                ['g', [{ settings: { logWhenError: false } }, { settings: { logWhenError: true } }, bad, { settings: { logFd: at('g1') } }], ['g1']], //其前者各鍵仍以最後給者為準
+                ['h', [{ settings: { logWhenError: false } }, bad, { settings: { logFd: at('h1') } }], []],
+            ]) {
+                let { r } = await run([inp])
+                assert.deepStrictEqual(r, { state: 'rejected', value: 'invalid src: must be an existing file' }, key)
+                assert.deepStrictEqual(fs.readdirSync(fd).filter((v) => new RegExp(`^${key}\\d$`).test(v)), expected, key)
+            }
+        }
+        finally {
+            m7z.setProg = setProg
+        }
+        assert.strictEqual(n, 0)
+        let ns = logs(at('a1'))
+        assert.strictEqual(ns.length, 1)
+        assert.ok(ns[0].startsWith('error-'), ns[0])
+    })
+
+    it('L15 設定步驟在失敗步驟之前者: 採用其前最後一個, 不採用其後者; 成功時以最後一個為準', async function() {
+        let fd = mk('l15')
+        let bad = { func: 'copyFile', src: path.join(fd, 'none.txt'), tar: path.join(fd, 'c.txt') }
+        let set = (n, r = {}) => ({ settings: { logFd: path.join(fd, n), ...r } })
+        let { r } = await run([[set('a1'), set('a2'), bad, set('a3')]])
+        assert.strictEqual(r.state, 'rejected')
+        assert.deepStrictEqual(['a1', 'a2', 'a3'].map((n) => logs(path.join(fd, n)).length), [0, 1, 0])
+        //其前給了而無效者: 不寫日誌, 亦不改採其後者
+        let { r: r2 } = await run([[{ settings: { logFd: 5 } }, bad, set('b1')]])
+        assert.strictEqual(r2.state, 'rejected')
+        assert.strictEqual(fs.existsSync(path.join(fd, 'b1')), false)
+        let { r: r3 } = await run([[set('c1', { logWhenSuccess: true }), stepCopy(fd), set('c2')]])
+        assert.strictEqual(r3.state, 'resolved')
+        assert.deepStrictEqual(['c1', 'c2'].map((n) => logs(path.join(fd, n)).length), [0, 1])
     })
 
     it('L13 通報本身拋錯(宿主替換之console.log拋錯)時照常落定, 無未捕捉之例外', async function() {

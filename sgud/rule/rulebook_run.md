@@ -1,0 +1,57 @@
+# 規則帳本:執行時之路徑、時刻、結果判準與快照
+
+本檔為`rulebook.md`之分冊(R18～R21);索引與〈改動範圍 → 測試檔〉見該檔.
+
+共同原則:**沒有產出新備份之情形,不得接著清理舊備份**(連跑數日後備份可能一份不剩);清理之對象只有使用端所給之資料夾,本次剛產出之檔不刪.
+
+### R18 路徑於呼叫當下定位;清理之資料夾即所給者,根目錄一律拒絕
+
+- 規則:
+  - 相對路徑以呼叫當下之工作目錄為起點:`WBackup`、`backupFolder` 開頭各以 `getBase()`(`src/atBase.mjs`)取一次;其後交依賴元件之 `src`、`tar`、`path7zexe` 經 `atBase(p, base)`,自行組檔名之 `fdTar`、`logFd` 與清理之資料夾經 `path.resolve(base, p)`。位置未改變者交原字串,不正規化(尾端分隔字元等由依賴元件判定,回傳訊息之寫法不變)。
+  - 不以字串硬接分隔字元組路徑:`C:` 為該磁碟之目前目錄,直接接上 `/<檔名>` 即成磁碟根目錄。例外 2 處,皆與 `path.resolve` 之結果核對相同才採用:`atBase` 接上 `base` 者,`backupFolder` 之 `fpTarDay` 沿用 `fdTar` 之寫法者。
+  - `backupFolder` 清理之資料夾即 `fdTar`,不由所產出檔案之路徑反推。
+  - 清理之目標為磁碟根目錄或分享根(含經連結指到者)者拒絕,於列舉、建立與刪除之前:`keepFilesCore`(全部清理之唯一入口)`invalid src: must not be a root folder`,`backupFolder` `invalid fdTar: must not be a root folder`。判定只在 `src/isRootFolder.mjs`;只依寫法即可知者先判(不觸及檔案系統,分享不連線)。`\\?\UNC\<伺服器>\<分享>` 之 `path.parse().root` 不含伺服器與分享,另行比對。
+- 判準:新增之清理入口須經 `keepFilesCore`;新增之路徑參數須於呼叫當下定位;測試根目錄之案一律以只記錄之替身(`test/tools/guardFs.mjs`)執行,不得真的列舉或刪除。
+- 盤點指令:
+  - `git grep --untracked -nE "getPathParent|process\.cwd\(" -- src`,應只有 `src/atBase.mjs` 1 處(`getBase`)。
+  - `git grep --untracked -nE "atBase\([a-z]" -- src`,應 12 行:`atBase.mjs` 之定義 1、五個步驟之 `src` 與 `tar` 10、`path7zexe` 1。
+  - `git grep --untracked -nE "isRoot(Path|Folder)\([a-zA-Z]+\)\) \{" -- src`,應 4 行:`keepFiles.mjs` 2(寫法、實際路徑)、`backupFolder.mjs` 1、`isRootFolder.mjs` 1。
+- 測試:`test/unit-folder-target.test.mjs`(RT01～RT08;RT06 以 `test/tools/withPosix.mjs` 之替身呈現 POSIX)。
+
+### R19 日期樣板之置換與時刻
+
+- 規則:
+  - 置換只由 `rep(c, d)`(`src/WBackup.mjs`)以一次正規取代完成:`{today…}`、`{yesterday…}` 只去除開頭之 `today`、`yesterday`,其後為 dayjs 之格式,空者為 `YYYYMMDD`;樣板內不得再含大括號,未閉合者原樣保留。不得以「取代全部出現之字樣」或「先找開頭再找其後第一個 `}`」實作。
+  - 適用全部步驟之 `src`、`tar`(含 `keepFiles` 之 `src`);`settings` 內之路徑不置換。
+  - 每一步驟於開始時取一次時刻(`ctx.d`),其全部樣板與清理之「今日」共用;`backupFolder` 於呼叫時取一次,檔名與清理共用。跨步驟各自取。
+  - `backupFolder` 之清理另以 `nameNew` 排除本次產出之檔名:`format` 之次序不同(如 `YYYYDDMM`)時,該檔名可能被解讀成逾期之日期。
+  - `WBackup` 之 `keepFiles` 步驟另以 `fpsMade` 排除同一次執行先前之 `zipFile`、`zipFolder`、`copyFile` 所產出之檔(主控裁定 2026-12-29):前後步驟跨過午夜時,前一步驟剛產出者可能已逾期。只比檔名與實際位置,位置取不到者不刪。`copyFolder`、`unzip` 之產出不列:複製整夾後依日期清理為正常用法。
+- 盤點指令:`git grep --untracked -nE "[^a-z]rep\(" -- src`,應 12 行(定義 1、五個步驟各 2、`keepFiles` 步驟 1);`git grep --untracked -nE "dayjs\(\)|ot\(\)" -- src`,應 4 行,其中 3 行為活碼(`WBackup.mjs` 之 `ctx`、`backupFolder.mjs` 之 `d`、`keepFiles.mjs` 之 `today` 預設),1 行在註解區之舊實作。
+- 測試:`test/unit-WBackup-template.test.mjs`(TP01～TP08)、`test/unit-backupFolder.test.mjs`(B12 跨午夜、B13 格式次序)。
+
+### R20 7-Zip 未回報成功者視為失敗,不執行其後之步驟
+
+- 規則:`w-zip` 之 `m7z` 回傳之 `msg7z` 有內容而不含 `Everything is Ok` 者,以固定訊息 `7-Zip did not report success` 失敗;判定只在 `src/chk7z.mjs`。原輸出(可能含路徑)不進回傳值,只由 `ck7z` 放入 `ctx.msg7z` 而寫於排錯行(經密碼遮蔽,R14);`backupFolder` 沒有日誌,只回固定訊息。結果不含 `msg7z` 或為空字串者視為完成(沿用)。
+- 成功而有警告與失敗之判準(7-Zip 26.01、w-zip 1.0.124,Windows 11 實測):
+
+| 情形 | 離開碼 | 輸出 | 結果 |
+|---|---|---|---|
+| 完成 | 0 | 含 `Everything is Ok` | 完成 |
+| 壓縮檔尾端有多餘資料而已全部解出 | 0 | 含 `WARNINGS`、`Archives with Warnings: 1` 與 `Everything is Ok` | 完成 |
+| 來源內有檔案開不了(壓縮檔不完整) | 1 | 含 `WARNINGS`,無 `Everything is Ok` | 失敗(`w-zip` 以 `code[1]: …` 拒絕) |
+| 壓縮檔毀損、密碼不符等 | 2 | 含 `ERROR` | 失敗(`w-zip` 以 `code[2]: …` 拒絕) |
+| 離開碼 0 而有輸出無 `Everything is Ok` | 0 | — | 失敗(本規則;實機未遇,以替身驗) |
+
+- 站點全集 4 處:`unzip`、`zipFile`、`zipFolder`(經 `ck7z`)與 `backupFolder`(直接用 `chk7z`),皆已套。
+- 盤點指令:`git grep --untracked -nE "m7z\.(unzip|zipFile|zipFolder)\(" -- src` 與 `git grep --untracked -nE "= (ck7z\(r|chk7z\(rZip)" -- src`,兩者各應 4 行。
+- 測試:`test/unit-7z-result.test.mjs`(R701～R704;Z01、Z02 需本機 7-Zip,無則略過)。
+
+### R21 設定於呼叫當下讀成快照
+
+- 規則(`src/WBackup.mjs` 之 `core`):
+  - 直接傳入之設定,其全部步驟於呼叫返回前同步讀成快照:陣列之每一項、每一步驟之每一鍵、`settings` 之每一鍵各讀一次,其後使用端之改動不影響該次執行。`func`、`settings` 由 `checkSteps` 讀,`pw` 由 `snapPw` 讀,其餘由 `snapStep`、`snapSettings` 讀。
+  - 步驟之鍵讀取拋錯者不提前失敗:至執行該步驟時才拋出同一錯誤(之前步驟照常執行);`level`、`dayLimit`、`fileType`、`format` 讀取拋錯之處置見 R6、R8、R10。
+  - 根節點以 `isSteps`(`Array.isArray` 且長度大於 0)判定,不以型別名稱判定:帶 `Symbol.toStringTag` 之一般物件可冒充陣列。
+- 判準:執行階段不得再讀使用端所傳入之物件;新增之鍵只要列入 `stepKeys`(R17)即由 `snapStep` 納入。
+- 盤點指令:`git grep --untracked -nE "isarr1|isearr|isarr\(" -- src`,應 0 處;`git grep --untracked -nE "snap(Step|Settings|Pw)\(" -- src`,應 6 行(定義與呼叫各 3)。
+- 測試:`test/unit-WBackup-snapshot.test.mjs`(SN01～SN05)。

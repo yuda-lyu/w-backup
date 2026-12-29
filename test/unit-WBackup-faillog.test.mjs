@@ -546,6 +546,25 @@ describe('unit-WBackup-faillog', function() {
         ])
     })
 
+    it('F33 settings內未宣告之鍵之值: 執行前檢查不合者, 以及尚未執行到該設定步驟即失敗者, 同樣不寫入錯誤日誌', async function() {
+        let o = mk('f33')
+        let line = (logFd, key) => {
+            let c = readLog(logFd, key)
+            assert.ok(!c.includes(PW), `${key}: 日誌不得含未宣告之鍵之值`)
+            return JSON.parse(c.split('\n').pop())
+        }
+        let logFd = path.join(o.fd, 'log-check')
+        let r = await run([{ settings: { logFd, password: PW, nest: { a: [`${PW}-2`] } } }, { func: 'nope', src: `${PW}-2.txt`, tar: path.join(o.fdTar, `${PW}.7z`) }])
+        assert.deepStrictEqual(r, { ok: false, value: 'invalid func' })
+        let d = line(logFd, 'check')
+        assert.deepStrictEqual([d.src, d.tar], ['***.txt', path.join(o.fdTar, '***.7z')])
+
+        let logFd2 = path.join(o.fd, 'log-later')
+        r = await run([{ settings: { logFd: logFd2 } }, { func: 'copyFile', src: o.none, tar: path.join(o.fdTar, `${PW}.txt`) }, { settings: { password: PW } }])
+        assert.deepStrictEqual(r, { ok: false, value: msgFile })
+        assert.strictEqual(line(logFd2, 'later').tar, path.join(o.fdTar, '***.txt'))
+    })
+
     it('F13 無密碼者日誌內容不遮罩; logWhenError為false者不寫日誌', async function() {
         let o = mk('f13')
         let tar = path.join(o.fpSrc, 'sub', 'x.txt')

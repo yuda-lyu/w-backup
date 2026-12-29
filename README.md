@@ -70,17 +70,19 @@ wb(fpSetting)
 
 // then => output success to: path/to/testLog/success-20200806193318.log
 // [
-//   'done: ./testData/output/20200805/test-y1.zip',
-//   'done: ./testData/output/2020-08-05/test-y2.zip',
-//   'done: ./testData/output/20-08-05/test-y3.zip',
-//   'done: ./testData/output/2020-08-06/test-t1.zip',
-//   'done: ./testData/output/20200806/test1.zip',
-//   'done: ./testData/output/20200806/test2.zip',
-//   'done: ./testData/output/20200806/test3.zip',
-//   'done: ./testData/output/20200806/unzip/test1',
-//   'done: ./testData/output/20200806/unzip/test2',
-//   'done: ./testData/output/20200806/unzip/test3',
-//   'done: ./testData/outputList',
+//   'zipFile done: ./testData/output/20200805/test-y1.zip',
+//   'zipFile done: ./testData/output/2020-08-05/test-y2.zip',
+//   'zipFile done: ./testData/output/20-08-05/test-y3.zip',
+//   'zipFile done: ./testData/output/2020-08-06/test-t1.zip',
+//   'zipFile done: ./testData/output/20200806/test1.zip',
+//   'zipFile done: ./testData/output/20200806/test2.zip',
+//   'zipFolder done: ./testData/output/20200806/test3.zip',
+//   'unzip done: test1',
+//   'unzip done: test2',
+//   'unzip done: test3',
+//   'keepFiles done: ./testData/outputList',
+//   'copyFile done: ./testData/output/20200806/file1-copyFile.txt',
+//   'copyFolder done: ./testData/output/20200806/folder1-copyFolder',
 //   'finish at 2020-08-06T19:33:18+08:00'
 // ]
 ```
@@ -97,7 +99,7 @@ import WBackup from 'w-backup'
 fs.mkdirSync('./demo-src', { recursive: true })
 fs.writeFileSync('./demo-src/a.txt', 'abc')
 
-//輸入為設定陣列(亦可給JSON5設定檔之路徑字串); {today}代換為當日日期(YYYYMMDD)
+//輸入為設定陣列(亦可給JSON5設定檔之路徑字串); {today}代換為當日日期(YYYYMMDD), 見〈日期樣板與相對路徑〉
 let msg = await WBackup([
     { func: 'zipFolder', src: './demo-src', tar: './demo-backup/{today}.zip' },
     { func: 'keepFiles', src: './demo-backup', dayLimit: 30 }, //刪除檔名日期超過30天者
@@ -125,6 +127,14 @@ console.log(msg)
 - 訊息不指出是第幾步;給了`logFd`者(設定步驟寫在第幾步皆可),錯誤日誌寫明是第幾步與哪個鍵,見〈錯誤日誌〉.
 - 執行前只檢查上列各項.`src`不存在,`dayLimit`或`pw`無效等仍於執行到該步驟時才失敗,其後之步驟不執行,之前步驟之產出保留.
 - `settings`物件內可用之鍵:`logFd`,`logWhenSuccess`,`logWhenError`,`path7zexe`.出現其他鍵(例如把`logFd`寫成`logfd`)者該鍵不生效,備份照常執行並加入警告,見〈警告〉.
+- 直接傳入之設定陣列,其全部步驟於呼叫當下讀取一次;呼叫後才改動陣列或步驟之內容者,不影響該次執行.
+
+### 日期樣板與相對路徑
+
+- 各步驟之`src`與`tar`(含`keepFiles`之`src`)內,`{today}`置換為當日,`{yesterday}`置換為前一日,格式為`YYYYMMDD`;其後直接接dayjs之格式者依該格式,例如`{todayYYYY-MM-DD}`.`settings`內之路徑不置換.
+- 樣板內不得再含大括號.未閉合者(例如只寫`{today`)原樣保留.
+- 每一步驟於開始時取一次時間,其`src`與`tar`必為同一日.各步驟分別取:整次執行跨過午夜者,前後步驟之`{today}`為不同日,`keepFiles`亦以該步驟開始之日計算天數.同一次執行先前之`zipFile`、`zipFolder`、`copyFile`步驟所產出之檔,其後之`keepFiles`不刪(不論其日期);例如以`{yesterday}`命名之壓縮於午夜前開始,其後`dayLimit: 1`之清理於午夜後才開始,該壓縮檔仍保留.複製資料夾與解壓縮所產出者不在此限,仍依檔名之日期清理.
+- 相對路徑(含`settings`內者)以呼叫當下之工作目錄為起點,執行中改變工作目錄者不影響.Windows上只寫磁碟代號者(例如`D:`)為該磁碟之目前目錄,不是其根目錄.
 
 ### 清理規則(`keepFiles`)
 
@@ -134,6 +144,7 @@ console.log(msg)
 - `dayLimit`須為正整數(數字,或`'30'`一類之十進位數字字串).未給,或給了`0`,負數,小數,`Infinity`,`'30天'`,`'0x10'`等者,以`invalid dayLimit: must be a positive integer`失敗,不刪任何檔案.
 - 不依副檔名篩選:檔名日期逾期者,不論`.zip`,`.7z`或`.docx`皆刪除.步驟給了`fileType`者不生效,回傳清單列出警告(見〈警告〉).
 - `src`為連結(符號連結,junction)者,清理其所指之資料夾,刪除條件相同.
+- `src`不可為磁碟根目錄或網路分享之根(含經連結指到者),以`invalid src: must not be a root folder`失敗,不刪任何檔案;備份請放在子資料夾.
 - 副檔名不限(含無副檔名),只去除最後一段:`20200101.tar.gz`不符`YYYYMMDD`;`format`含`.`(如`YYYY.MM.DD`)而檔名無副檔名時,末段會被當成副檔名,該檔不符而保留.
 - `format`預設`YYYYMMDD`,支援之token為`YYYY`,`YY`(視為20YY),`MM`,`DD`,年月日須各出現一次,其餘字元只可為分隔字元(不可含英文字母(含全形),數字(含各種數字字元),`[`,`]`,`/`,`\`),例如`YYYY-MM-DD`,`DD.MM.YYYY`,`YYMMDD`.不支援之`format`會回報`invalid format: ...`,不刪任何檔案.
 - 不符`format`或日期無效(如`20240231`)之檔案不刪除,並列於錯誤訊息`invalid fnt[檔名]`,該步驟因此失敗,其後之步驟不執行.未來日期之檔案保留,不視為錯誤.
@@ -146,7 +157,9 @@ console.log(msg)
 - `pw`(`zipFile`,`zipFolder`):壓縮密碼字串.未給(`undefined`,`null`)或空字串為不加密;給了而非字串(數字,布林,物件,陣列等)者該步驟以`invalid pw: must be a string`失敗,不產生壓縮檔,其後之步驟不執行,之前步驟之產出保留.設定檔內之數字密碼須加引號,例如`pw: '123456'`.
 - `settings`之`logFd`,`logWhenSuccess`,`logWhenError`只作用於本次呼叫.日誌寫入失敗只印出`output <類別> failed: ...`,不影響回傳之結果.
 - `tar`之上層資料夾不存在時,`copyFile`,`copyFolder`,`zipFile`,`zipFolder`,`unzip`皆會建立.
+- `copyFile`之`tar`為指向檔案之符號連結者,寫入其所指之檔案(覆寫其內容),連結本身不變.
 - `backupFolder(fdSrc, fdTar, opt)`(以`w-backup/src/backupFolder.mjs`匯入)之`opt`須為一般物件,只讀其自有屬性.`dayLimit`(預設365)之規定同上節;`pre`(備份檔名前綴)須為字串,且接上日期與副檔名後為單一檔名,含`/`,`\`,`:`,`*`等者拒絕(Linux亦同,例如`'db:'`).兩者給了而無效時,於建立資料夾與壓縮之前拒絕.
+- `backupFolder`之壓縮檔為`fdTar`內之`<pre><前一日YYYYMMDD>.7z`,已存在(含指向檔案之連結)者略過,不壓縮也不清理.壓縮完成後才清理,清理之資料夾即`fdTar`(不可為磁碟根目錄或網路分享之根);檔名與清理用呼叫時之同一日,執行跨過午夜者亦然,且不刪該次產出之檔.壓縮未完成者以錯誤回傳,不清理.
 
 ### 警告
 
@@ -173,8 +186,11 @@ console.log(msg)
 - `invalid src: must be a non-empty string`,`invalid tar: must be a non-empty string`:步驟之`src`或`tar`未給或不是非空字串.
 - `invalid src: must be an existing file`,`invalid src: must be an existing folder`:來源不是檔案,或不是資料夾.
 - `invalid dayLimit: must be a positive integer`,`invalid format: ...`,`invalid opt.format: must be a readable string`:`keepFiles`步驟之參數無效.
+- `invalid src: must not be a root folder`,`invalid fdTar: must not be a root folder`:`keepFiles`之`src`,`backupFolder`之`fdTar`為磁碟根目錄或網路分享之根(含經連結指到者).
+- `7-Zip did not report success`:7-Zip已結束而輸出不含成功訊息,視為未完成;其後之步驟不執行,`backupFolder`不清理.已寫出之壓縮檔不刪除,`backupFolder`於同一日再執行時視為已存在而回`skip`,須先查看該檔是否完好.其輸出原文見錯誤日誌之`msg7z`.輸出含成功訊息而另有警告者視為完成.
 - `invalid fpTar: must be a file path`,`invalid fpTar: must not contain a NUL character`,`invalid fpSrc: must be a file path`:`copyFile`之`tar`或`src`指不出檔名(以分隔字元結尾,`tar`末段為`.`或`..`)或含NUL字元.
-- `input is not a string for path of json file or not an array for settings`:輸入不是設定檔路徑,也不是非空陣列;設定檔之內容不是非空陣列者同.
+- `input is not a string for path of json file or not an array for settings`:輸入不是非空字串,也不是非空陣列(空字串屬此);設定檔之內容不是非空陣列者同.
+- `input path is not file`:輸入為非空字串(含只有空白者)而所指不是既有檔案.
 - `invalid step: must be a plain object`,`invalid func`,`invalid key of step`:執行前檢查不合,一步都未執行,見〈各步驟可用之鍵〉.
 - `invalid fpSrc: must not contain a link`,`invalid fpTar: must not be the same as, inside, or contain fpSrc`:`copyFolder`之來源內有連結,或`tar`與來源重疊;為帶`code`屬性(`EINVAL`)之`Error`.
 - `invalid fpTar: must not contain a name that is reserved on Windows or ends with a dot or space`:Windows上`copyFile`,`copyFolder`之`tar`有任一層名稱以點或空白結尾,或為不含副檔名之保留名(如`nul`,`com1`;`con.txt`可用).
@@ -184,7 +200,7 @@ console.log(msg)
 - `invalid pw: must be a string`:步驟之`pw`不是字串.
 - `backupFolder`:`invalid fdSrc: must be an existing folder`,`invalid fdTar: must be a non-empty string`,`invalid fdTar: must not contain a NUL character`,`invalid opt: must be a readable object`,`invalid opt.pw: must be a string`,`invalid opt.dayLimit: must be a positive integer`,`invalid opt.pre: must be a string that makes a single file name (...)`,`invalid opt.format: must be a readable string`(讀取`format`即拋錯).
 - `failed to create fdTar`:`backupFolder`建立不了`fdTar`,為`Error`,帶`code`屬性(`fdTar`本身為既有檔案,或在檔案之下者為`ENOTDIR`;Windows上名稱不合者不帶);不壓縮.
-- `keepFiles(fdSrc, dayLimit, opt)`(以`w-backup/src/keepFiles.mjs`匯入)另有`invalid opt: must be a readable object`,`invalid opt.funParseFileName: must be a function`.
+- `keepFiles(fdSrc, dayLimit, opt)`(以`w-backup/src/keepFiles.mjs`匯入)另有`invalid opt: must be a readable object`,`invalid opt.funParseFileName: must be a function`.`funParseFileName`須同步回傳字串,回傳其他值(含Promise)者該檔不刪,列於`invalid fnt[檔名]`.
 - 7-Zip執行失敗者回7-Zip之輸出訊息(`code[離開碼]: ...`),其內含路徑.
 
 ### 錯誤日誌(`logFd`)
@@ -196,8 +212,11 @@ console.log(msg)
 - `error`:固定訊息,警告或7-Zip之輸出原文;系統錯誤為`{ code, message }`(原訊息含路徑).
 - `deleteErrors`:僅清理之刪除失敗者有,列各檔之完整路徑(資料夾為連結者為所指處之路徑),`code`與`message`.
 - `copyErrors`:僅`copyFile`,`copyFolder`之系統錯誤者有,列出錯處自來源起之相對路徑`rel`(以`/`串接;來源本身與`copyFile`為空字串;目標側為`tar`下之同一相對路徑),原錯誤之`code`與`message`(訊息內之路徑由依賴元件遮為`***`).
+- `msg7z`:僅`7-Zip did not report success`者有,為7-Zip之輸出原文.
 - `stepNo`:僅執行前檢查不合者有,為第幾步(自1起).不合之步驟全部列出,各一行;此時設定步驟亦未執行,不列警告.
 - `keys`:僅`invalid key of step`與`warning: unknown key in settings, ignored`者有,為未宣告之鍵名;不含其值.`src`或`tar`本身即未宣告之鍵者,該欄為`***`.其值(4字元以上)出現於`src`,`tar`等處者亦以`***`取代.
+
+有多個設定步驟時,依執行次序生效,後者取代前者.步驟失敗時,採用在它之前最後一個給了`logFd`之設定步驟;之前都沒有給者,採用在它之後第一個給了`logFd`者.執行前檢查不合而一步都未執行者,由全部設定步驟依次序取得.
 
 - 各步驟之`pw`於錯誤日誌之字串值中以`***`取代(含路徑與7-Zip輸出內出現者;`pw`為陣列或物件而被拒絕者,其內之字串與數字亦取代).密碼很短時,值內相同之字元亦被取代,JSON之鍵與結構不受影響.成功日誌不變.
 - `copyFile`,`copyFolder`之系統錯誤由依賴元件先改為固定詞彙才拋出,第一段只有`code`,`error`只有`code`與該訊息;出錯處與原錯誤見`copyErrors`,路徑見`src`,`tar`.
@@ -225,6 +244,37 @@ path/to/wb.exe path/to/setting.json
 離開碼(`node src/compile.js`相同):全部步驟完成為`0`,結果清單(含警告)印至stdout;呼叫失敗(執行前檢查不合,任一步驟失敗,或設定檔讀不到、解析失敗)為`1`,失敗訊息印至stderr,內容同函式庫回傳之訊息.未給設定檔路徑者亦為`1`,`invalid file path for settings`印至stderr.
 
 ## Breaking changes
+
+### Cleanup keeps the new archive, 7-Zip must report success, and settings are read when the call is made
+Applies to the release after 1.0.122.
+
+- **`backupFolder` keeps the archive it has just made**: the name of the archive and the cleanup now use the same day, taken when the call is made. **Before**: with `dayLimit: 1`, a compression that ran past midnight was followed by a cleanup that deleted the new archive, and the call still resolved `success`. A `format` that reads the name of the new archive as an old date had the same effect. **After**: a call never deletes the archive it has made.
+- **A `keepFiles` step keeps the files made earlier in the same call** by `zipFile`, `zipFolder` and `copyFile` steps, whatever date their names have. **Before**: an archive named with `{yesterday}` before midnight was deleted by a `keepFiles` step with `dayLimit: 1` that started after midnight. The files made by `copyFolder` and `unzip` are still cleaned up by the date in their names.
+- **7-Zip must report success** (`zipFile`, `zipFolder`, `unzip` and `backupFolder`): **Before**: when 7-Zip ended normally but its output had no success message, the output was returned as the result of the step, and the steps after it, including the cleanup, still ran. **After**: the call is rejected with `7-Zip did not report success` and nothing after that step runs. The output is in `msg7z` of the error log.
+- **Folders that are cleaned up or written to**:
+
+| Case | Before | After |
+| --- | --- | --- |
+| `src` of `keepFiles` or `fdTar` of `backupFolder` is the root of a drive or of a network share, also through a link | cleaned up | rejected with `invalid src: must not be a root folder` or `invalid fdTar: must not be a root folder`; nothing is created or deleted |
+| `src` of a `keepFiles` step has a date template such as `{today}` | not replaced, so the step failed with `invalid src: must be an existing folder` | replaced as in the other steps, and the old files in that folder **are deleted** |
+| `fdTar` or `logFd` is only a drive letter, such as `D:` | written to the root of the drive | the current folder of that drive |
+| the folder that `backupFolder` cleans up | worked out from the path of the archive | always `fdTar`; `msg.keep` has `fdTar` as it was given |
+| the archive of the day in `fdTar` is a link to a file | rejected | treated as already made, `msg` is `skip` |
+
+- **What to do**: move backups out of a root folder into a subfolder. Check `dayLimit` of the `keepFiles` steps that have a date template in `src`.
+- **Settings and paths are read when the call is made**:
+
+| Case | Before | After |
+| --- | --- | --- |
+| the array or a step is changed after the call | steps that had not started used the new values | no effect on that call |
+| the working directory is changed while the call runs | relative paths of later steps followed it | relative paths start from the working directory at the time of the call |
+| an object that only presents itself as an array | its items were run | rejected with `input is not a string for path of json file or not an array for settings` |
+
+- **Date templates**: only the leading `today` or `yesterday` is removed, so `{todayYYYY[today]}` keeps the `today` in its format (before, it was removed too). An unclosed `{today` is kept as written (before, it was paired with the `}` of a later template). `src` and `tar` of one step always use the same day.
+- **Error log**: it is now also written when the settings step that gives `logFd` comes after the step that fails. For a call rejected by the check, the values of unknown keys in `settings` are replaced by `***` too.
+- **`funParseFileName`** of `keepFiles` (deep import) that returns a Promise: the file is kept and listed as `invalid fnt[...]`. **Before**: a Promise that rejected ended the process.
+- **`level`** of a step that throws when it is read: the default 1 is used, as in `backupFolder`. **Before**: the step failed.
+- **Executable**: `bin/wb.exe` must be rebuilt to get these changes.
 
 ### `unzip`: failures of the file system are `Error` objects (from `w-zip`)
 Applies to the release after 1.0.120.

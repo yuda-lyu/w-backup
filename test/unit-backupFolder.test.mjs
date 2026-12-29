@@ -4,6 +4,7 @@ import assert from 'assert'
 import m7z from 'w-zip/src/m7z.mjs'
 import backupFolder from '../src/backupFolder.mjs'
 import withNow from './tools/withNow.mjs'
+import { mkLink } from './tools/linkTools.mjs'
 
 
 //需求來源: 規則帳本 R7(backupFolder之保留清理只認「前綴pre + 格式之日期」之檔名, pre為空字串時整個檔名即日期), R8(level 0~9, 含0)
@@ -220,6 +221,96 @@ describe('unit-backupFolder', function() {
         assert.strictEqual(r.state, 'success')
         assert.deepStrictEqual(left(fdTar), [`${cYesterday}.7z`])
         assert.strictEqual(calls.length, 1)
+    })
+
+    it('B12 壓縮期間跨過午夜: 檔名與清理用同一個今日, 本次產出之檔與恰為保留期限者保留, 逾期者刪除(dayLimit為1, 2, 365)', async function() {
+        for (let [dayLimit, cEdge, cOver] of [[1, '20261227', '20261226'], [2, '20261226', '20261225'], [365, '20251228', '20251227']]) {
+            let o = mk(`b12-${dayLimit}`, [`${cEdge}.zip`, `${cOver}.zip`])
+            let RealDate = globalThis.Date
+            let now = new RealDate(2026, 11, 28, 23, 59, 0).getTime()
+            m7z.zipFolder = async(src, tar) => {
+                fs.writeFileSync(tar, 'zipped', 'utf8')
+                now = new RealDate(2026, 11, 29, 0, 1, 0).getTime()
+                return { state: 'finish: ' + tar, msg7z: 'Everything is Ok' }
+            }
+            globalThis.Date = new Proxy(RealDate, {
+                construct: (T, args) => args.length === 0 ? new T(now) : Reflect.construct(T, args),
+            })
+            let r = null
+            try {
+                r = await backupFolder(o.fdSrc, o.fdTar, { dayLimit })
+            }
+            finally {
+                globalThis.Date = RealDate
+            }
+            assert.deepStrictEqual(r.msg.keep, `done: ${o.fdTar}`, `dayLimit ${dayLimit}`)
+            assert.deepStrictEqual(left(o.fdTar), ['20261227.7z', `${cEdge}.zip`].sort(), `dayLimit ${dayLimit}`)
+        }
+    })
+
+    it('B13 opt.format與檔名之年月日次序不同: 依該格式解讀為逾期者亦不刪本次產出之檔, 其他檔依格式清理', async function() {
+        let o = mk('b13', ['20260101.7z'])
+        let r = await run(o.fdSrc, o.fdTar, { format: 'YYYYDDMM', dayLimit: 30 }) //20261208依該格式為2026年8月12日
+        assert.strictEqual(r.msg.keep, `done: ${o.fdTar}`)
+        assert.deepStrictEqual(left(o.fdTar), [`${cYesterday}.7z`])
+        let p = mk('b13b', ['db-20260101.7z'])
+        await run(p.fdSrc, p.fdTar, { format: 'YYYYDDMM', dayLimit: 30, pre: 'db-' })
+        assert.deepStrictEqual(left(p.fdTar), [`db-${cYesterday}.7z`])
+    })
+
+    it('B14 當日壓縮檔為懸空連結(junction): 不視為已存在, 由真w-zip以固定訊息拒絕, 不清理, 連結不動', async function() {
+        m7z.zipFolder = realZipFolder
+        let o = mk('b14', ['20200101.7z'])
+        let lnk = path.join(o.fdTar, `${cYesterday}.7z`)
+        mkLink(path.join(o.fdTar, 'none'), lnk)
+        try {
+            await assert.rejects(run(o.fdSrc, o.fdTar), (err) => err === 'invalid fpTar: must be a file or not exist')
+            assert.deepStrictEqual(left(o.fdTar), ['20200101.7z', `${cYesterday}.7z`])
+            assert.ok(fs.lstatSync(lnk).isSymbolicLink())
+        }
+        finally {
+            fs.unlinkSync(lnk)
+        }
+    })
+
+    it('B15 當日壓縮檔為指向檔案之連結(以替身呈現): 視為已存在而略過, 不壓縮, 不清理', async function() {
+        let o = mk('b15', ['20200101.7z', `${cYesterday}.7z`])
+        let fp = path.join(o.fdTar, `${cYesterday}.7z`)
+        let lstatSync = fs.lstatSync
+        fs.lstatSync = (p, ...a) => {
+            let st = lstatSync(p, ...a)
+            return path.resolve(String(p)) === fp ? Object.assign(st, { isFile: () => false, isSymbolicLink: () => true }) : st
+        }
+        let r = null
+        try {
+            r = await run(o.fdSrc, o.fdTar)
+        }
+        finally {
+            fs.lstatSync = lstatSync
+        }
+        assert.deepStrictEqual(r, { state: 'success', msg: 'skip' })
+        assert.strictEqual(calls.length, 0)
+        assert.deepStrictEqual(left(o.fdTar), ['20200101.7z', `${cYesterday}.7z`])
+    })
+
+    it('B16 opt各鍵只讀一次, debug與funLog於全部業務鍵之後讀取', async function() {
+        let o = mk('b16', [])
+        let keys = ['pw', 'dayLimit', 'pre', 'format', 'level']
+        let vs = { debug: true, funLog: () => {}, pw: '', dayLimit: 30, pre: '', format: 'YYYYMMDD', level: 1 }
+        let order = []
+        let opt = {}
+        for (let k of Object.keys(vs)) {
+            Object.defineProperty(opt, k, {
+                enumerable: true,
+                get() {
+                    order.push(k)
+                    return vs[k]
+                },
+            })
+        }
+        assert.strictEqual((await run(o.fdSrc, o.fdTar, opt)).state, 'success')
+        assert.deepStrictEqual(order.filter((k) => keys.includes(k)), keys)
+        assert.deepStrictEqual(order.slice(0, keys.length), keys, order.join())
     })
 
 })

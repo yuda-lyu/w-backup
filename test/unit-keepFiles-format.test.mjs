@@ -272,6 +272,11 @@ describe('unit-keepFiles-format', function() {
             ['.gitignore', ''],
             ['20000101.', '20000101.'],
             ['unrelated\\20000101.zip', 'unrelated\\20000101'],
+            ['20200101.a\nb', '20200101'], //副檔名含換行類字元者照去(POSIX之檔名可含之)
+            ['20200101.a\rb', '20200101'],
+            ['20200101.a\u2028b', '20200101'],
+            ['20200101.a\u2029b', '20200101'],
+            ['20200101\n.zip', '20200101\n'],
         ]
         for (let [name, expected] of list) {
             assert.strictEqual(getMainName(name), expected, name)
@@ -296,6 +301,57 @@ describe('unit-keepFiles-format', function() {
         let fd = mk('k20', [...keeps, '20000102.zip'])
         await withNow('2026-12-09', () => settle(keepFiles(fd, 30)))
         assert.deepStrictEqual(left(fd), [...keeps].sort())
+    })
+
+    it('K21 funParseFileName為非同步函數, 或回傳帶then之物件: 該檔不刪並以檔名回報, 不論該Promise成敗皆無未捕捉之拒絕', async function() {
+        let rejs = []
+        let onRej = (e) => {
+            rejs.push(String(e))
+        }
+        process.on('unhandledRejection', onRej)
+        try {
+            for (let [key, fun] of Object.entries({
+                reject: async() => {
+                    throw new Error('boom')
+                },
+                resolve: async() => '20200101',
+                thenable: () => ({
+                    then() {
+                        throw new Error('boom')
+                    },
+                }),
+            })) {
+                let fd = mk(`k21-${key}`, ['20200101.zip', '20200102.zip'])
+                let r = await withNow('2026-12-09', () => settle(keepFiles(fd, 30, { funParseFileName: fun })))
+                assert.deepStrictEqual(r, { ok: false, value: 'invalid fnt[20200101.zip], invalid fnt[20200102.zip]' }, key)
+                assert.deepStrictEqual(left(fd), ['20200101.zip', '20200102.zip'], key)
+            }
+            await new Promise((resolve) => setTimeout(resolve, 20))
+        }
+        finally {
+            process.off('unhandledRejection', onRej)
+        }
+        assert.deepStrictEqual(rejs, [])
+    })
+
+    it('K22 opt各鍵只讀一次, debug與funLog於全部業務鍵之後讀取', async function() {
+        let fd = mk('k22', ['20200101.zip'])
+        let vs = { debug: true, funLog: () => {}, format: 'YYYYMMDD', funParseFileName: (n) => n.slice(0, 8) }
+        let order = []
+        let opt = {}
+        for (let k of Object.keys(vs)) {
+            Object.defineProperty(opt, k, {
+                enumerable: true,
+                get() {
+                    order.push(k)
+                    return vs[k]
+                },
+            })
+        }
+        assert.strictEqual((await settle(keepFiles(fd, 30, opt))).ok, true)
+        assert.deepStrictEqual(order.slice(0, 2), ['format', 'funParseFileName'], order.join())
+        assert.deepStrictEqual(order.filter((k) => ['format', 'funParseFileName'].includes(k)).length, 2)
+        assert.deepStrictEqual(left(fd), [])
     })
 
 })

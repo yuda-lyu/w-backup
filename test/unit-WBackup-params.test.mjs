@@ -80,6 +80,22 @@ describe('unit-WBackup-params', function() {
         }
     })
 
+    it('P06 level讀取拋錯者與無效值同, 取預設1而照常壓縮(zipFile與zipFolder)', async function() {
+        for (let func of ['zipFile', 'zipFolder']) {
+            let step = { func, src: func === 'zipFile' ? fpFile : fdSrc, tar: path.join(fdTest, 'o.7z') }
+            Object.defineProperty(step, 'level', {
+                enumerable: true,
+                get() {
+                    throw new Error('level-boom')
+                },
+            })
+            let n = calls.length
+            let r = await settle(WBackup([step]))
+            assert.strictEqual(r.ok, true, func)
+            assert.deepStrictEqual(calls.slice(n).map((c) => c.opt.level), [1], func)
+        }
+    })
+
     it('P02 src非非空字串者以固定訊息reject', async function() {
         let bads = [undefined, null, '', 0, 5, true, {}, ['a'], () => 'x']
         for (let func of funcs) {
