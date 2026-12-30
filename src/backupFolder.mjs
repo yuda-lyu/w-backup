@@ -13,7 +13,8 @@ import { keepFilesCore, getMainName, toMade } from './keepFiles.mjs'
 import chk7z from './chk7z.mjs'
 import getSrcReal from './getSrcReal.mjs'
 import isRootFolder from './isRootFolder.mjs'
-import { getBase } from './atBase.mjs'
+import { getBase, atPlace } from './atBase.mjs'
+import { msgPwNul } from './chkParams.mjs'
 import toFixedErr from './toFixedErr.mjs'
 
 
@@ -59,6 +60,9 @@ let backupFolder = async(fdSrc, fdTar, opt = {}) => {
     catch (err) {
         return Promise.reject(err.message)
     }
+    if (pw.includes('\0')) {
+        return Promise.reject(msgPwNul)
+    }
 
     //fdSrcReal, 來源為連結者取其所指處
     let fdSrcReal = getSrcReal(fdSrc, 'folder')
@@ -74,7 +78,11 @@ let backupFolder = async(fdSrc, fdTar, opt = {}) => {
 
     //fdTarAbs, 於呼叫當下轉為絕對路徑才接檔名: 'C:'為該磁碟之目前目錄, 直接接上'/<檔名>'即成磁碟根目錄
     let base = getBase()
-    let fdTarAbs = path.resolve(base, fdTar)
+    let fdTarAbs = atPlace(fdTar, base)
+    if (fdTarAbs === '') {
+        return Promise.reject(new Error('failed to create fdTar')) //無從定位者
+    }
+    fdTarAbs = path.resolve(fdTarAbs)
 
     //check, 其後之清理不得以磁碟根目錄或分享根為對象
     if (isRootFolder(fdTarAbs)) {

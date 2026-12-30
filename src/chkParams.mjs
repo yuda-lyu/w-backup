@@ -6,8 +6,8 @@ import chkPath from 'wsemi/src/chkPath.mjs'
 import isPathInside from 'wsemi/src/isPathInside.mjs'
 import fsCopyFile from 'wsemi/src/fsCopyFile.mjs'
 import fsCopyFolder from 'wsemi/src/fsCopyFolder.mjs'
-import atBase from './atBase.mjs'
-import { isRootPath } from './isRootFolder.mjs'
+import m7z from 'w-zip/src/m7z.mjs'
+import atBase, { hasUp } from './atBase.mjs'
 import { getMsgNoSrc } from './getSrcReal.mjs'
 import { chkKeepParams } from './keepFiles.mjs'
 
@@ -50,6 +50,10 @@ export function getPw(snap) {
 }
 
 
+//msgPwNul, 密碼含NUL時之固定訊息, 同w-zip於執行時所給者
+export let msgPwNul = 'invalid opt.pw: must not contain a NUL character'
+
+
 //getKeepArgs, 由keepFiles步驟之快照v取得交給chkKeepParams與keepFilesCore之前三個引數: 執行前檢查與執行用同一份
 export function getKeepArgs(v, d) {
     let fdSrc = get(v, 'src', null)
@@ -89,12 +93,6 @@ function chkCopy(fun, src, tar) {
 }
 
 
-//hasUp, posix之路徑含'..'者以其前一段之實際位置起算(可為連結), 只看寫法無從得知其位置
-function hasUp(p) {
-    return process.platform !== 'win32' && p.split('/').includes('..')
-}
-
-
 //chkInSrc, 複製資料夾之目標即來源或位於來源之內者, 錯誤同wsemi之fsCopyFolder: 其間縱有連結通往他處, 亦因來源不得含連結而必被拒絕; 目標為來源之上層者須看實際位置(來源可為連結), 由其於執行時判定
 function chkInSrc(src, tar) {
     if (hasUp(src) || hasUp(tar) || !isPathInside(src, tar, { includeSelf: true })) {
@@ -104,26 +102,27 @@ function chkInSrc(src, tar) {
 }
 
 
-//chkTarZip, w-zip之目標(壓縮檔或解壓資料夾)中不看檔案系統即知必被w-zip拒絕者, 訊息同w-zip: 目標不得為根目錄, 亦不得為工作目錄, 來源或兩者之上層; 其餘(如目標為連結, 或經連結才成為來源之上層)由w-zip於執行時判定
-//  解壓縮之目標為來源之上層者亦於執行時判定: 來源本身為連結時交給w-zip者為其實際位置, 可不在目標之內; 壓縮則無此例外, 來源之上層必為既有資料夾, 不得為壓縮檔之目標
-//  壓縮檔之檔名會經w-zip補名或去除尾端字元, 故名稱只看其上層各段(檔名以'x'代之)
+//chkTarZip, w-zip之目標(壓縮檔或解壓資料夾)中不看檔案系統即知必被w-zip拒絕者, 由w-zip之checkTarget判定, 訊息同執行時; 其餘(如目標為連結, 或經連結才成為來源之上層)由w-zip於執行時判定
+//  posix之目標含'..'者須看實際位置, 於執行時判定; 來源含'..'者不與目標比對
+//  解壓縮之目標為來源之上層者亦於執行時判定: 來源本身為連結時交給w-zip者為其實際位置, 可不在目標之內, 故兩者為同一處才交出來源; 壓縮則無此例外, 來源之上層必為既有資料夾, 不得為壓縮檔之目標
+//  checkTarget不許目標為當下之工作目錄或其上層; 呼叫後才改變工作目錄者, 呼叫當下之工作目錄base同樣不許
 function chkTarZip(func, src, tar, base) {
     if (chkPath(tar, 'fpTar') !== '') {
         return 'invalid fpTar'
     }
-    let fpTar = path.resolve(tar)
-    if (isRootPath(fpTar) || isPathInside(fpTar, base, { includeSelf: true })) {
+    if (hasUp(tar)) {
+        return ''
+    }
+    let [fpSrc, fpTar] = [path.resolve(src), path.resolve(tar)]
+    let withSrc = !hasUp(src) && (func !== 'unzip' || (isPathInside(fpTar, fpSrc, { includeSelf: true }) && isPathInside(fpSrc, fpTar, { includeSelf: true })))
+    let error = m7z.checkTarget(func, withSrc ? src : null, tar)
+    if (error === 'failed to replace fpTar') {
+        return new Error(error) //w-zip於執行時以Error回傳此訊息
+    }
+    if (error === '' && base !== '' && isPathInside(fpTar, base, { includeSelf: true })) {
         return 'unsafe fpTar'
     }
-    let fpSrc = path.resolve(src)
-    if (!hasUp(src) && isPathInside(fpTar, fpSrc, { includeSelf: true }) && (func !== 'unzip' || isPathInside(fpSrc, fpTar, { includeSelf: true }))) {
-        return 'unsafe fpTar'
-    }
-    let p = func === 'unzip' ? fpTar : path.join(path.dirname(fpTar), 'x')
-    if (chkPath(p, 'fpTar', { winName: true }) !== '') {
-        return new Error('failed to replace fpTar')
-    }
-    return ''
+    return error
 }
 
 
@@ -153,11 +152,16 @@ function getParamError({ func, v }, pwSnap, { d, base }) {
         return 'invalid pw: must be a string'
     }
 
-    //src, 含NUL者不可能存在
+    //src, 含NUL者不可能存在, 無從定位者(取不到工作目錄之相對路徑)視同不存在
     src = atBase(rep(src, d), base)
     tar = atBase(rep(tar, d), base)
-    if (src.includes('\0')) {
+    if (src === '' || src.includes('\0')) {
         return getMsgNoSrc(srcKinds[func])
+    }
+
+    //pw, 含NUL者不能作為執行檔之引數, 訊息同w-zip
+    if (pw.includes('\0')) {
+        return msgPwNul
     }
 
     //src與tar之寫法
@@ -167,13 +171,7 @@ function getParamError({ func, v }, pwSnap, { d, base }) {
     if (func === 'copyFolder') {
         return chkCopy(fsCopyFolder, src, tar) || chkInSrc(src, tar)
     }
-    let error = chkTarZip(func, src, tar, base)
-    if (error !== '') {
-        return error
-    }
-
-    //pw, 含NUL者不能作為執行檔之引數, 訊息同wsemi之execProcess
-    return pw.includes('\0') ? 'invalid args[6]: must not contain a NUL character' : ''
+    return chkTarZip(func, src, tar, base)
 }
 
 

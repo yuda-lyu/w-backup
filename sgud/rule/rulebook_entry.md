@@ -37,14 +37,14 @@
 ### R12 pw 給了非字串即拒絕,不得改為不加密
 
 - 規則:`zipFile`、`zipFolder`(經 `src/chkParams.mjs` 之 `getPw`,執行前檢查與執行共用;每步驟之 `pw` 只由 `snapPw` 讀一次,判定與遮蔽用同一份)與 `backupFolder`(經 wsemi `getOptReader(…).strict`)之 `pw`:`undefined`、`null`、`''` 不加密;字串原值傳入壓縮;其餘(數字含 `0`、布林含 `false`、物件、陣列、`new String()`、函數等,以及讀取 `pw` 即拋錯者——其拋出之內容不回傳不寫日誌)於**任何讀寫檔之前** reject:步驟 `invalid pw: must be a string`,`backupFolder` `invalid opt.pw: must be a string`;`backupFolder` 之 `opt` 非一般物件 reject `invalid opt: must be a readable object`。訊息不含傳入值;回傳值、日誌、主控台不含密碼。
-- 範圍:於執行前檢查,不合者整次拒絕(R17);含 NUL 之字串同時拒絕,訊息同 wsemi `execProcess`。鍵名寫錯(如 `password`)與在 `unzip` 等不收 `pw` 之步驟給 `pw` 者亦同。
+- 範圍:於執行前檢查,不合者整次拒絕(R17);含 NUL 之字串同時拒絕,訊息同 w-zip 執行時所給者(`msgPwNul`,`src/chkParams.mjs`;`backupFolder` 於入口以同一訊息拒絕,不建立 `fdTar`)。鍵名寫錯(如 `password`)與在 `unzip` 等不收 `pw` 之步驟給 `pw` 者亦同。
 - 盤點指令:`git grep --untracked -nE "\bpw\b" -- src`;取值站點全集 3 處(`zipFile`、`zipFolder`、`backupFolder`),判準:非字串即拒絕。
-- 測試:`test/unit-WBackup-pw.test.mjs`(W01～W10;Z01～Z03 需本機 7-Zip,無則略過)。
+- 測試:`test/unit-WBackup-pw.test.mjs`(W01～W10、W07b;Z01～Z03 需本機 7-Zip,無則略過)。
 
 ### R13 回傳之錯誤訊息不帶路徑與輸入值
 
 - 規則:
-  - 本套件之拒絕訊息用固定詞彙:`invalid step: must be a plain object`、`invalid func`、`invalid key of step`(執行前檢查,R17;不帶 `func` 之值、鍵名與第幾步,後二者只寫錯誤日誌)、`invalid src: must be a non-empty string`、`invalid tar: must be a non-empty string`、`invalid src: must be an existing file`、`invalid src: must be an existing folder`、`invalid src: must not be a root folder`、`invalid fdTar: must not be a root folder`(R18)、`7-Zip did not report success`(R20)、`invalid dayLimit: must be a positive integer`、`invalid args[6]: must not contain a NUL character`(`pw` 含 NUL,同 wsemi `execProcess`)、`invalid opt: must be a readable object`、`invalid opt.<鍵>: must be …`(wsemi `getOptReader` 所產)、`invalid fdTar: must be …`、`failed to create fdTar`(`Error`,系統錯誤者帶 `code`)、`invalid fdSrc: must be an existing folder`(`backupFolder` 之來源不是資料夾即 reject,不回 `success`)、`invalid inp: must be a valid JSON5 file (line L, column C)`(解析錯誤不帶檔案內容:內容可能含密碼)。
+  - 本套件之拒絕訊息用固定詞彙:`invalid step: must be a plain object`、`invalid func`、`invalid key of step`(執行前檢查,R17;不帶 `func` 之值、鍵名與第幾步,後二者只寫錯誤日誌)、`invalid src: must be a non-empty string`、`invalid tar: must be a non-empty string`、`invalid src: must be an existing file`、`invalid src: must be an existing folder`、`invalid src: must not be a root folder`、`invalid fdTar: must not be a root folder`(R18)、`7-Zip did not report success`(R20)、`invalid dayLimit: must be a positive integer`、`invalid opt.pw: must not contain a NUL character`(`pw` 含 NUL,同 w-zip)、`invalid opt: must be a readable object`、`invalid opt.<鍵>: must be …`(wsemi `getOptReader` 所產)、`invalid fdTar: must be …`、`failed to create fdTar`(`Error`,系統錯誤者帶 `code`)、`invalid fdSrc: must be an existing folder`(`backupFolder` 之來源不是資料夾即 reject,不回 `success`)、`invalid inp: must be a valid JSON5 file (line L, column C)`(解析錯誤不帶檔案內容:內容可能含密碼)。
   - 回傳值中之 Node 原生錯誤(含依賴元件拋出者)經 `src/toFixedErr.mjs` 改 `operation failed (code X)`(只帶 `code`);套用處為 `WBackup` 之最終 catch 與 `backupFolder` 之 `m7z.zipFolder`。日誌記原錯誤。`toFixedErr` 不得拋錯(拋錯即回傳之 Promise 永不落定)。
     - 帶 `code` 而 `message` 符合 `/^invalid [^\s:]+: /` 者(wsemi 1.9.128 起,狀態不合之固定訊息為帶 `code` 之 `Error`,如 `copyFolder` 來源含連結)保留 `message`,只帶 `code`。該訊息不含路徑;樣式須釘住起首、不加 `m` 旗標,不得放寬為「有 code 即保留訊息」。
     - 不帶字串 `code` 而有 `leftovers`(w-zip 附加之殘留項目絕對路徑)者只留 `message`;路徑只在日誌第一段。沒有 `leftovers` 者原樣回傳。
@@ -101,8 +101,8 @@
   - 可用鍵只定義於 `src/checkSteps.mjs` 之 `stepKeys`、`settingsStepKeys`;README〈各步驟可用之鍵〉之表與之一致(V08 比對步驟、鍵名與次序)。`stepKeys` 為 `Map`:`func` 為 `'constructor'` 等原型上之名稱、或轉字串後才同名之 `['zipFile']` 不得視為認得。`keepFiles` 之 `fileType` 不生效而加警告(R10),仍列為可用。
   - 檢查全部步驟後才拒絕:回傳之訊息取第一個不合者,不指出第幾步;錯誤日誌逐步列出(R14),日誌設定取自全部設定步驟(不論次序,同執行時之規定)。檢查階段不呼叫 `m7z.setProg`、不發警告、不寫成功日誌。
   - `settings`、`func` 只於檢查時各讀一次,執行用同一份;未宣告之鍵之值不經存取器讀取。
-  - 參數:以上皆合之步驟,再以 `chkParams`(讀該步驟之快照,R21)檢查與檔案系統無關而執行時必定拒絕者,全程不觸及檔案系統。與執行時不得有兩份條件:執行時只用檢查過之值,清理共用 `chkKeepParams`,`pw` 共用 `getPw`,複製以一律拋出之 `fs` 替身呼叫執行時之同一 wsemi 函數。依賴元件沒有只看字面之函數可共用者(w-zip 之目標、含 NUL 之 `src` 與 `pw`、`copyFolder` 之 `tar` 即 `src` 或在其內)由本套件判定,訊息與依賴元件逐字相同,並以 PC02 與真的依賴元件對照。位置關係以 wsemi `isPathInside` 比對寫法;posix 之 `src`(`copyFolder` 含 `tar`)含 `..` 者須依實際位置,不於執行前判定(PC09)。
-  - 同一步驟多項不合者,取執行時次序之第一項:`src` 型別、`tar` 型別、`pw` 型別、`src` 含 NUL、`tar` 寫法、`pw` 含 NUL;`keepFiles` 為 `src`、`dayLimit`、`format`。
+  - 參數:以上皆合之步驟,再以 `chkParams`(讀該步驟之快照,R21)檢查與檔案系統無關而執行時必定拒絕者,全程不觸及檔案系統。與執行時不得有兩份條件:執行時只用檢查過之值,清理共用 `chkKeepParams`,`pw` 共用 `getPw`,複製以一律拋出之 `fs` 替身呼叫執行時之同一 wsemi 函數,壓縮與解壓之目標由 w-zip 之 `m7z.checkTarget`(只看寫法)判定;它以判定當下之工作目錄為準,故呼叫後才改變工作目錄者另以 `base` 比對一次。依賴元件沒有只看字面之函數可共用者(含 NUL 之 `src` 與 `pw`、`copyFolder` 之 `tar` 即 `src` 或在其內)由本套件判定,訊息與依賴元件逐字相同,並以 PC02 與真的依賴元件對照。位置關係以 wsemi `isPathInside` 比對寫法;posix 之 `src`、`tar` 於資料夾名稱之後接 `..` 者(`hasUp`,R18)須依實際位置,其位置關係不於執行前判定(PC09)。
+  - 同一步驟多項不合者,取執行時次序之第一項:`src` 型別、`tar` 型別、`pw` 型別、`src` 含 NUL、`pw` 含 NUL、`tar` 寫法;`keepFiles` 為 `src`、`dayLimit`、`format`。
   - 日期樣板以呼叫當下置換後檢查;各步驟執行時另取時刻(R19)。
   - 來源不存在與參數無效並存者,以參數之訊息於執行前拒絕(來源是否存在此時尚不判定)。
 - 拒絕之分類(步驟之全部拒絕;左欄於執行前,右欄於執行到該步驟時):
@@ -118,4 +118,4 @@
 - 範圍:`settings` 物件內之未宣告鍵不拒絕,只加警告(R10);`level` 無效取 1、`fileType` 只加警告。來源不存在者可由前一步驟產生,不提前判定。
 - 判準:新增步驟或步驟之鍵,須先列入 `stepKeys`,並同改 README 之表;新增之參數判定若與檔案系統無關,須放在 `chkParams` 而非步驟函數內;不得在執行階段以「略過並續行」處理不合之步驟;寧可漏擋(執行時仍會拒絕),不得誤拒有效寫法。
 - 盤點指令:`git grep --untracked -nE "get\(v, '(func|settings)'" -- src`,應只有 `src/checkSteps.mjs` 2 處;`git grep --untracked -nE "takeLog\(|checkSteps\(" -- src`,應 6 行:`WBackup.mjs` 之 `takeLog(` 定義 1、呼叫 3(R10),`checkSteps(` 之定義(`src/checkSteps.mjs`)與呼叫各 1;`git grep --untracked -nE "(chkParams|chkKeepParams|getKeepArgs|getPw)\(" -- src`,應 11 行:定義 4(`getPw`、`getKeepArgs`、`chkParams` 在 `chkParams.mjs`,`chkKeepParams` 在 `keepFiles.mjs`),執行前檢查 3(`core` 呼叫 `chkParams`;`getParamError` 之 `keepFiles` 與 `pw`),執行 4(`getPw` 2、`getKeepArgs` 1、`keepFilesCore` 之 `chkKeepParams` 1)。
-- 測試:`test/unit-WBackup-precheck.test.mjs`(PC00～PC09;PC01 為各步驟之每一種[只看參數即知]各一案,PC06、PC08、PC09 為不得誤拒者)、`test/unit-WBackup-check.test.mjs`(V01～V09)、`test/unit-WBackup-faillog.test.mjs`(F08～F10、F17、F18、F22、F27)、`test/unit-WBackup-errors.test.mjs`(E12、E13)、`test/unit-WBackup-settings.test.mjs`(T07、T10)、`test/api-cli.test.mjs`(C07)。
+- 測試:`test/unit-WBackup-precheck.test.mjs`(PC00～PC10;PC01 為各步驟之每一種[只看參數即知]各一案,PC06、PC08、PC09 為不得誤拒者,PC10 為以設定檔執行而讀檔期間改變工作目錄者)、`test/unit-WBackup-check.test.mjs`(V01～V09)、`test/unit-WBackup-faillog.test.mjs`(F08～F10、F17、F18、F22、F27)、`test/unit-WBackup-errors.test.mjs`(E12、E13)、`test/unit-WBackup-settings.test.mjs`(T07、T10)、`test/api-cli.test.mjs`(C07)。

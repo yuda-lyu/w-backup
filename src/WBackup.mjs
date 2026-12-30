@@ -19,6 +19,7 @@ import o2j from 'wsemi/src/o2j.mjs'
 import fsCreateFolder from 'wsemi/src/fsCreateFolder.mjs'
 import fsCopyFile from 'wsemi/src/fsCopyFile.mjs'
 import fsCopyFolder from 'wsemi/src/fsCopyFolder.mjs'
+import fsIsSameFile from 'wsemi/src/fsIsSameFile.mjs'
 import getDiagSecrets from 'wsemi/src/getDiagSecrets.mjs'
 import genDiagStreamMasker from 'wsemi/src/genDiagStreamMasker.mjs'
 // import mZip from 'w-zip/src/mZip.mjs'
@@ -26,7 +27,7 @@ import m7z from 'w-zip/src/m7z.mjs'
 import { keepFilesCore, toMade } from './keepFiles.mjs'
 import checkSteps, { stepKeys, settingsStepKeys, settingsKeys } from './checkSteps.mjs'
 import chkParams, { rep, getPw, getKeepArgs } from './chkParams.mjs'
-import atBase, { getBase } from './atBase.mjs'
+import { getBase, atPlace } from './atBase.mjs'
 import chk7z from './chk7z.mjs'
 import getSrcReal, { getMsgNoSrc } from './getSrcReal.mjs'
 import toFixedErr from './toFixedErr.mjs'
@@ -249,13 +250,13 @@ function ck7z(r, ctx) {
 async function unzip(ctx) {
 
     //srcReal, 交給依賴元件之來源: 來源為連結者取其所指處
-    let srcReal = getSrcReal(atBase(ctx.src, ctx.base), 'file')
+    let srcReal = getSrcReal(atPlace(ctx.src, ctx.base), 'file')
     if (srcReal === '') {
         return Promise.reject(getMsgNoSrc('file'))
     }
 
     //unzip
-    let r = await m7z.unzip(srcReal, atBase(ctx.tar, ctx.base))
+    let r = await m7z.unzip(srcReal, atPlace(ctx.tar, ctx.base))
 
     //ck7z
     r = ck7z(r, ctx)
@@ -267,14 +268,15 @@ async function unzip(ctx) {
 async function copyFile(ctx) {
 
     //srcReal, 交給依賴元件之來源: 來源為連結者取其所指處
-    let srcReal = getSrcReal(atBase(ctx.src, ctx.base), 'file')
+    let srcReal = getSrcReal(atPlace(ctx.src, ctx.base), 'file')
     if (srcReal === '') {
         return Promise.reject(getMsgNoSrc('file'))
     }
 
     //fsCopyFile, 目標之上層不存在時建立; 原生錯誤被改為固定詞彙時由funLog交出原錯誤, 收入排錯行(回傳值不變)
     ctx.copyErrors = []
-    let fpTar = atBase(ctx.tar, ctx.base)
+    let fpTar = atPlace(ctx.tar, ctx.base)
+    let same = fsIsSameFile(srcReal, fpTar) //目標即來源本身者fsCopyFile不寫入而回成功
     let r = fsCopyFile(srcReal, fpTar, { funLog: genCopyFunLog(ctx.copyErrors) })
 
     //check
@@ -282,8 +284,10 @@ async function copyFile(ctx) {
         return Promise.reject(r.error)
     }
 
-    //toMade, 登記寫入之目標(為連結者其所指之檔即產出)
-    ctx.mades.push(toMade(fpTar))
+    //toMade, 登記寫入之目標(為連結者其所指之檔即產出); 沒有寫入者不是本次之產出
+    if (!same) {
+        ctx.mades.push(toMade(fpTar))
+    }
 
     return 'done: ' + ctx.tar
 }
@@ -292,7 +296,7 @@ async function copyFile(ctx) {
 async function zipFile(ctx) {
 
     //srcReal, 交給依賴元件之來源: 來源為連結者取其所指處
-    let srcReal = getSrcReal(atBase(ctx.src, ctx.base), 'file')
+    let srcReal = getSrcReal(atPlace(ctx.src, ctx.base), 'file')
     if (srcReal === '') {
         return Promise.reject(getMsgNoSrc('file'))
     }
@@ -308,7 +312,7 @@ async function zipFile(ctx) {
     }
 
     //zipFile
-    let r = await m7z.zipFile(srcReal, atBase(ctx.tar, ctx.base), opt)
+    let r = await m7z.zipFile(srcReal, atPlace(ctx.tar, ctx.base), opt)
 
     //toMade, 登記實際產出之檔(w-zip會補副檔名或去除檔名尾端之字元, 與所給之目標不一定相同)
     ctx.mades.push(toMade(r.fpTar))
@@ -323,14 +327,14 @@ async function zipFile(ctx) {
 async function copyFolder(ctx) {
 
     //srcReal, 交給依賴元件之來源: 來源為連結者取其所指處
-    let srcReal = getSrcReal(atBase(ctx.src, ctx.base), 'folder')
+    let srcReal = getSrcReal(atPlace(ctx.src, ctx.base), 'folder')
     if (srcReal === '') {
         return Promise.reject(getMsgNoSrc('folder'))
     }
 
     //fsCopyFolder, 原生錯誤被改為固定詞彙時由funLog交出出錯處之相對路徑與原錯誤, 收入排錯行(回傳值不變)
     ctx.copyErrors = []
-    let r = fsCopyFolder(srcReal, atBase(ctx.tar, ctx.base), { funLog: genCopyFunLog(ctx.copyErrors) })
+    let r = fsCopyFolder(srcReal, atPlace(ctx.tar, ctx.base), { funLog: genCopyFunLog(ctx.copyErrors) })
 
     //check
     if (r.error) {
@@ -344,7 +348,7 @@ async function copyFolder(ctx) {
 async function zipFolder(ctx) {
 
     //srcReal, 交給依賴元件之來源: 來源為連結者取其所指處
-    let srcReal = getSrcReal(atBase(ctx.src, ctx.base), 'folder')
+    let srcReal = getSrcReal(atPlace(ctx.src, ctx.base), 'folder')
     if (srcReal === '') {
         return Promise.reject(getMsgNoSrc('folder'))
     }
@@ -360,7 +364,7 @@ async function zipFolder(ctx) {
     }
 
     //zipFolder
-    let r = await m7z.zipFolder(srcReal, atBase(ctx.tar, ctx.base), opt)
+    let r = await m7z.zipFolder(srcReal, atPlace(ctx.tar, ctx.base), opt)
 
     //toMade, 登記實際產出之檔(w-zip會補副檔名或去除檔名尾端之字元, 與所給之目標不一定相同)
     ctx.mades.push(toMade(r.fpTar))
@@ -684,7 +688,7 @@ async function WBackup(inp) {
 
                     //path7zexe, 由setProg判定(須為既有檔案, 可為連結); 不接受者沿用原執行檔並警告, 不中止備份. 不可讀者不得以undefined呼叫setProg(會重設為預設)
                     let prog = set.path7zexe
-                    if (prog.s === 'unreadable' || (prog.s === 'given' && m7z.setProg(isestr(prog.v) ? atBase(prog.v, base) : prog.v).error)) {
+                    if (prog.s === 'unreadable' || (prog.s === 'given' && m7z.setProg(isestr(prog.v) ? atPlace(prog.v, base) : prog.v).error)) {
                         warn('warning: settings.path7zexe is not an existing file, using the default 7-Zip')
                     }
 
@@ -752,7 +756,11 @@ async function WBackup(inp) {
             try {
 
                 //fd, 先轉為絕對路徑才接檔名: 'C:'為該磁碟之目前目錄, 直接接上分隔字元即成磁碟根目錄
-                let fd = path.resolve(base, logFd)
+                let fd = atPlace(logFd, base)
+                if (fd === '') {
+                    throw new Error('can not locate logFd')
+                }
+                fd = path.resolve(fd)
 
                 //fsCreateFolder, 已是資料夾(含指向資料夾之連結)即視為成功; 尾端帶分隔字元, 該處為檔案時通報之原因各平台維持不變
                 let r = fsCreateFolder(path.join(fd, path.sep), { followLink: true })

@@ -28,7 +28,6 @@
 - 執行檔約 94 MB,為 `pkg` 版(約 38 MB)之 2.5 倍(內嵌完整 node);未做壓縮。
 - 其他平台(Linux、macOS)之執行檔未支援,與先前之 `pkg -t win` 一致。
 - 錯誤日誌第一段之格式:錯誤為 `Error` 物件者只寫出其可列舉欄位(無此類欄位者為 `{}`),`message` 見其後之排錯行;未改。
-- 步驟之 `pw` 含 NUL 者於執行前以 wsemi 之 `invalid args[6]: must not contain a NUL character` 拒絕,訊息不指出是 `pw`;`backupFolder` 之 `opt.pw` 含 NUL 者仍於啟動 7-Zip 時才失敗(此時 `fdTar` 已建立,無壓縮檔)。
 - 7-Zip 子程序無逾時:`path7zexe` 所指程式不結束時呼叫不落定;改以會印出引數之程式充作 `path7zexe` 者,其輸出內之密碼不遮蔽;皆未改(7-Zip 本身不印密碼)。
 - 來源之存在檢查(`src/getSrcReal.mjs`,底層為 wsemi `fsIsFile`、`fsIsFolder`)把查詢失敗(如權限不足)當成不存在,回 `invalid src: must be an existing …`;未改。
 - `unzip` 步驟不收 `pw`(給了即整次拒絕),加密之壓縮檔無法以本套件解開;皆未改。
@@ -39,12 +38,16 @@
 - 同一秒、同類別、同日誌夾之兩份日誌互相覆寫(檔名只到秒);未改。
 - `backupFolder` 於 7-Zip 未回報成功而 reject 時,當日壓縮檔可能已存在,同日再執行即回 `skip`(R20;實機未遇此情形)。主控裁定(2026-12-29):不刪該檔——7-Zip 改版而訊息改變時,刪除即每日都沒有備份;README 已載明須先查看該檔。
 - 來源內之目標含萬用字元時 `w-zip` 之排除範圍(POSIX):屬 w-zip,見回饋 #17。
-- 僅 POSIX 能建立之檔名案(K20、B09)與檔案符號連結之案(L07、MK03;Windows 建立檔案符號連結需權限)、posix 路徑之 `連結/..`(PC09)於 Windows 略過;五案已於 Linux 容器跑過並通過(2026-12-30)。檔案連結另有替身案(L08、L16、B15、MK02)。
+- 僅 POSIX 能建立之檔名案(K20、B09)與檔案符號連結之案(L07、MK03;Windows 建立檔案符號連結需權限)、posix 路徑之 `連結/..`(PC09、RT12)於 Windows 略過;六案已於 Linux 容器跑過並通過(2026-12-31)。檔案連結另有替身案(L08、L16、B15、MK02)。
 - 來源為連結時,壓縮檔內最上層為所指處之名稱(w-zip 依所給路徑取名,無指定名稱之選項;2026-12-23 裁示維持)。
 - `level` 無效取 1、`logWhenSuccess`／`logWhenError` 非布林者沿用原值,皆不警告(不影響備份內容與刪除範圍);未改。
-- `dist/w-backup.umd.js` 為 1.0.123 所建;`bin/wb.exe`(不入版控)由 `src/compile.js` 內嵌 `dist/` 建置。晚於 1.0.123 之改動尚未進 `dist/` 與 `bin/wb.exe`,重建後才生效。`fdTar` 檢查在 `src/backupFolder.mjs`,不在 `dist/` 之打包範圍(打包入口 `src/WBackup.mjs` 未引用之)。`test/api-compile-sea.test.mjs` 以 `dist/` 之副本建置,驗不到未發布之函式庫改動。
+- `dist/w-backup.umd.js` 與 `bin/wb.exe`(不入版控,由 `src/compile.js` 內嵌 `dist/` 建置)於發布時重建;`src/` 之改動在重建前不在兩者之內。`fdTar` 檢查在 `src/backupFolder.mjs`,不在 `dist/` 之打包範圍(打包入口 `src/WBackup.mjs` 未引用之)。`test/api-compile-sea.test.mjs` 以 `dist/` 之副本建置,驗不到未發布之函式庫改動。
 
 ## 最近一次驗證
+
+- 2026-12-31,版本 1.0.124 之後,wsemi 1.9.132、w-zip 1.0.126、7-Zip 26.01、Node 26.15.1,Windows 11:路徑之 `連結/..` 依作業系統所開啟之處、呼叫時已無工作目錄、`copyFile` 之目標即來源、`pw` 含 NUL 之訊息、壓縮與解壓之目標改由 w-zip `checkTarget` 判定(R12、R17、R18、R19)。
+  - 全套 `npm test`:379 passing、6 pending、0 failing;略過者為 K20、B09、L07、MK03、PC09、RT12。Linux 容器(Node 24,無 7-Zip)跑全部單元測試:337 passing、13 pending、0 failing,上列六案皆在其中通過;同一批測試對改前程式於 Linux 11 案紅。
+  - 改動行之機械變異 228 項取 200 項:197 項轉紅(其中 10 項由新增之 PC10 殺),其餘 3 項等價。單元測試另於路徑含 `abc`、數字之複本跑過(364 passing),不受假密碼之遮蔽影響。ESLint 新增 0 問題。
 
 - 2026-12-30(bk1980),版本 1.0.123 之後,wsemi 1.9.131、w-zip 1.0.125、7-Zip 26.01、Node 26.15.1,Windows 11:清理以實際產出之檔認定本次產出(R19)、參數於執行前檢查(R17)。
   - 全套 `npm test`:372 passing、5 pending、0 failing;略過者為 K20、B09、L07、MK03、PC09。Linux 容器(Node 24,無 7-Zip)跑全部單元測試:330 passing、13 pending、0 failing,上列五案皆在其中通過。

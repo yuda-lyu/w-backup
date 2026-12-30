@@ -26,7 +26,7 @@ let seq = 0
 let msgSrc = 'invalid src: must be a non-empty string'
 let msgTar = 'invalid tar: must be a non-empty string'
 let msgPw = 'invalid pw: must be a string'
-let msgPwNul = 'invalid args[6]: must not contain a NUL character'
+let msgPwNul = 'invalid opt.pw: must not contain a NUL character'
 let msgDay = 'invalid dayLimit: must be a positive integer'
 let msgFormat = 'invalid format: only YYYY or YY, MM and DD (each exactly once) with non-alphanumeric separators'
 let msgName = 'invalid fpTar: must not contain a name that is reserved on Windows or ends with a dot or space'
@@ -264,7 +264,7 @@ describe('unit-WBackup-precheck', function() {
             { func: 'copyFile', src, tar: `${o.fdOut}/{today}/` },
             { func: 'nope' },
             { ...o.steps.keepFiles, dayLimit: 'x', format: 'x' },
-            { func: 'zipFile', src: 5, tar: 6, pw: 7 },
+            { func: 'zipFile', src: 5, tar: 6, pw: 90817263 },
             o.steps.copyFile,
         ])
         assert.deepEqual(r, { ok: false, value: 'invalid fpTar: must be a file path' })
@@ -279,7 +279,7 @@ describe('unit-WBackup-precheck', function() {
         ])
     })
 
-    it('PC04 同一步驟多項不合: 依執行時之次序取第一項(src, tar, pw之型別, src之NUL, tar之寫法, pw之NUL)', async function() {
+    it('PC04 同一步驟多項不合: 依執行時之次序取第一項(src, tar, pw之型別, src之NUL, pw之NUL, tar之寫法)', async function() {
         let o = mk()
         let s = o.steps.zipFile
         for (let [bad, msg] of [
@@ -287,13 +287,43 @@ describe('unit-WBackup-precheck', function() {
             [{ tar: 0, pw: 0 }, msgTar],
             [{ src: 'a\0', tar: '.', pw: 0 }, msgPw],
             [{ src: 'a\0', tar: '.', pw: '\0' }, 'invalid src: must be an existing file'],
-            [{ tar: '.', pw: '\0' }, 'unsafe fpTar'],
-            [{ pw: '\0' }, msgPwNul],
+            [{ tar: '.', pw: '\0' }, msgPwNul],
+            [{ tar: '.' }, 'unsafe fpTar'],
         ]) {
             assert.deepEqual(await run([{ ...s, ...bad }]), { ok: false, value: msg })
         }
         assert.deepEqual(await guardFs(o.fd, () => run([{ ...o.steps.keepFiles, src: root, dayLimit: 0 }])), { value: { ok: false, value: 'invalid src: must not be a root folder' }, out: [] })
         assert.deepEqual(await run([{ ...o.steps.keepFiles, dayLimit: 0, format: 'x' }]), { ok: false, value: msgDay })
+    })
+
+    it('PC10 以設定檔執行而讀檔期間改變工作目錄: 呼叫當下之工作目錄與其上層同樣不得為壓縮、解壓之目標; 其內者照常執行', async function() {
+        let o = mk()
+        let p = mk()
+        let fdCwd = path.join(o.fd, 'w/in') //呼叫當下之工作目錄, 其上層不含來源與改變後之工作目錄
+        fs.mkdirSync(fdCwd, { recursive: true })
+        let fpSet = path.join(p.fd, 'set.json')
+        let call = async (step) => {
+            fs.writeFileSync(fpSet, JSON.stringify([step]), 'utf8')
+            process.chdir(fdCwd)
+            try {
+                let pm = run(fpSet)
+                process.chdir(p.fd)
+                return await pm
+            }
+            finally {
+                process.chdir(fdRoot)
+            }
+        }
+        for (let func of ['zipFile', 'zipFolder', 'unzip']) {
+            for (let tar of [fdCwd, path.dirname(fdCwd)]) {
+                assert.deepEqual(await call({ ...p.steps[func], tar }), { ok: false, value: 'unsafe fpTar' }, `${func} ${tar}`)
+            }
+            assert.deepEqual(calls, [], func)
+            let r = await call({ ...p.steps[func], tar: `${func}.7z` })
+            assert.equal(r.ok, true, `${func}: ${r.value}`)
+            assert.equal(fs.existsSync(path.join(fdCwd, `${func}.7z`)), true, func)
+            calls = []
+        }
     })
 
     it('PC05 須看檔案系統者不於執行前拒絕: 來源由前一步驟產生者照常執行; 來源不存在者於執行到該步驟才失敗, 之前步驟之產出保留', async function() {

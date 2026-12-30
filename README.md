@@ -134,8 +134,10 @@ console.log(msg)
 
 - 各步驟之`src`與`tar`(含`keepFiles`之`src`)內,`{today}`置換為當日,`{yesterday}`置換為前一日,格式為`YYYYMMDD`;其後直接接dayjs之格式者依該格式,例如`{todayYYYY-MM-DD}`.`settings`內之路徑不置換.
 - 樣板內不得再含大括號.未閉合者(例如只寫`{today`)原樣保留.
-- 每一步驟於開始時取一次時間,其`src`與`tar`必為同一日.各步驟分別取:整次執行跨過午夜者,前後步驟之`{today}`為不同日,`keepFiles`亦以該步驟開始之日計算天數.同一次執行先前之`zipFile`、`zipFolder`、`copyFile`步驟所產出之檔,其後之`keepFiles`不刪(不論其日期),以實際產出之檔為準:`tar`沒有副檔名而由7-Zip補為`.7z`,Windows上`tar`以句點或空白結尾而被去除,`copyFile`之`tar`為指向他檔之連結者,不刪的是磁碟上實際寫出之檔;他資料夾內之同名檔仍依日期清理.例如以`{yesterday}`命名之壓縮於午夜前開始,其後`dayLimit: 1`之清理於午夜後才開始,該壓縮檔仍保留.複製資料夾與解壓縮所產出者不在此限,仍依檔名之日期清理.
+- 每一步驟於開始時取一次時間,其`src`與`tar`必為同一日.各步驟分別取:整次執行跨過午夜者,前後步驟之`{today}`為不同日,`keepFiles`亦以該步驟開始之日計算天數.同一次執行先前之`zipFile`、`zipFolder`、`copyFile`步驟所產出之檔,其後之`keepFiles`不刪(不論其日期),以實際產出之檔為準:`tar`沒有副檔名而由7-Zip補為`.7z`,Windows上`tar`以句點或空白結尾而被去除,`copyFile`之`tar`為指向他檔之連結者,不刪的是磁碟上實際寫出之檔;`copyFile`之`tar`即`src`本身者沒有寫入,不在此列;他資料夾內之同名檔仍依日期清理.例如以`{yesterday}`命名之壓縮於午夜前開始,其後`dayLimit: 1`之清理於午夜後才開始,該壓縮檔仍保留.複製資料夾與解壓縮所產出者不在此限,仍依檔名之日期清理.
 - 相對路徑(含`settings`內者)以呼叫當下之工作目錄為起點,執行中改變工作目錄者不影響.Windows上只寫磁碟代號者(例如`D:`)為該磁碟之目前目錄,不是其根目錄.
+- 呼叫當下之工作目錄已不存在而取不到者,相對路徑無從定位:`src`視為來源不存在,`tar`視為無效,相對之`logFd`不寫日誌而於主控台印出原因;絕對路徑不受影響.
+- Windows以外,路徑於某資料夾名稱之後接`..`而該資料夾為連結者(例如`./link/../backup`),`..`為其所指處之上層,與作業系統開啟該路徑時相同;壓縮,複製,清理與日誌皆同.循環之連結視為不存在.
 
 ### 清理規則(`keepFiles`)
 
@@ -199,9 +201,9 @@ console.log(msg)
 - `failed to replace fpTar`等由`w-zip`產生之固定訊息:壓縮或解壓失敗;帶錯誤碼者改為上一項之形式.失敗而有暫存或原壓縮檔之備份清不掉時,`w-zip`於錯誤附上其絕對路徑,回傳值不含該路徑,只寫錯誤日誌;`backupFolder`沒有日誌,請於目標旁查名稱含`.wzip-tmp-`,`.wzip-old-`者.
 - `invalid inp: must be a valid JSON5 file (line 行, column 列)`:設定檔解析失敗.
 - `invalid pw: must be a string`:步驟之`pw`不是字串.
-- `invalid args[6]: must not contain a NUL character`:步驟之`pw`含NUL字元.
+- `invalid opt.pw: must not contain a NUL character`:步驟之`pw`或`backupFolder`之`opt.pw`含NUL字元.
 - `unsafe fpTar`:`zipFile`,`zipFolder`,`unzip`之`tar`為根目錄,工作目錄或其上層,或為`src`本身或其上層.`invalid fpTar`:其`tar`含NUL字元.
-- `backupFolder`:`invalid fdSrc: must be an existing folder`,`invalid fdTar: must be a non-empty string`,`invalid fdTar: must not contain a NUL character`,`invalid opt: must be a readable object`,`invalid opt.pw: must be a string`,`invalid opt.dayLimit: must be a positive integer`,`invalid opt.pre: must be a string that makes a single file name (...)`,`invalid opt.format: must be a readable string`(讀取`format`即拋錯).
+- `backupFolder`:`invalid fdSrc: must be an existing folder`,`invalid fdTar: must be a non-empty string`,`invalid fdTar: must not contain a NUL character`,`invalid opt: must be a readable object`,`invalid opt.pw: must be a string`,`invalid opt.pw: must not contain a NUL character`,`invalid opt.dayLimit: must be a positive integer`,`invalid opt.pre: must be a string that makes a single file name (...)`,`invalid opt.format: must be a readable string`(讀取`format`即拋錯).
 - `failed to create fdTar`:`backupFolder`建立不了`fdTar`,為`Error`,帶`code`屬性(`fdTar`本身為既有檔案,或在檔案之下者為`ENOTDIR`;Windows上名稱不合者不帶);不壓縮.
 - `keepFiles(fdSrc, dayLimit, opt)`(以`w-backup/src/keepFiles.mjs`匯入)另有`invalid opt: must be a readable object`,`invalid opt.funParseFileName: must be a function`.`funParseFileName`須同步回傳字串,回傳其他值(含Promise)者該檔不刪,列於`invalid fnt[檔名]`.
 - 7-Zip執行失敗者回7-Zip之輸出訊息(`code[離開碼]: ...`),其內含路徑.
@@ -247,6 +249,21 @@ path/to/wb.exe path/to/setting.json
 離開碼(`node src/compile.js`相同):全部步驟完成為`0`,結果清單(含警告)印至stdout;呼叫失敗(執行前檢查不合,任一步驟失敗,或設定檔讀不到、解析失敗)為`1`,失敗訊息印至stderr,內容同函式庫回傳之訊息.未給設定檔路徑者亦為`1`,`invalid file path for settings`印至stderr.
 
 ## Breaking changes
+
+### Paths with `..` after a link, a missing working directory, and the message for a password with a NUL character
+Applies to the release after 1.0.124.
+
+| Case | Before | After |
+| --- | --- | --- |
+| `pw` of a `zipFile` or `zipFolder` step has a NUL character | `invalid args[6]: must not contain a NUL character` | `invalid opt.pw: must not contain a NUL character` |
+| `opt.pw` of `backupFolder` has a NUL character | `fdTar` was created first and the call then failed with the message above | the call is rejected with `invalid opt.pw: must not contain a NUL character`, and nothing is created |
+| a step has both a `pw` with a NUL character and a `tar` that is not allowed | the message of `tar` | the message of `pw` |
+| except on Windows: a path with `..` after a folder that is a link, such as `./link/../backup` | the steps did not all use the same folder | every step, `backupFolder` and `logFd` use the folder that the operating system opens for that path: `..` is the parent of the folder that the link points to |
+| the working directory no longer exists when the call is made | relative paths could fail with an error of Node.js | a relative `src` counts as missing and a relative `tar` as invalid; absolute paths work as usual |
+| `copyFile` whose `tar` is `src` itself, followed by `keepFiles` on that folder | the file was kept although its date is old | nothing is written in that step, so the file is cleaned up by its date |
+
+- **What to do**: nothing, unless a setting uses `..` after a link, or your program compares the message for `pw`.
+- **Executable**: `bin/wb.exe` must be rebuilt to get these changes.
 
 ### The cleanup keeps the files that were actually made, and the parameters of every step are checked first
 Applies to the release after 1.0.123.

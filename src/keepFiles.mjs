@@ -13,6 +13,7 @@ import fsGetFilesInFolder from 'wsemi/src/fsGetFilesInFolder.mjs'
 import fsRealPath from 'wsemi/src/fsRealPath.mjs'
 import getSrcReal, { getMsgNoSrc } from './getSrcReal.mjs'
 import isRootFolder, { isRootPath } from './isRootFolder.mjs'
+import atBase, { getBase, hasUp, atPlace } from './atBase.mjs'
 
 
 //tokens, format支援之token, 依序比對故YYYY須先於YY; digits為檔名中對應之位數
@@ -127,15 +128,19 @@ async function keepFiles(fdSrc, dayLimit, opt = {}) {
 let msgRoot = 'invalid src: must not be a root folder'
 
 
-//chkFdSrc, 清理對象中只看參數即知不合者, 回傳固定訊息(不回顯值), 合者回傳空字串; 是否存在, 是否經連結指到根目錄者於keepFilesCore判定
+//chkFdSrc, 清理對象中只看參數即知不合者, 回傳固定訊息(不回顯值), 合者回傳空字串; 是否存在, 是否經連結指到根目錄者(含posix之路徑含'..'者)於keepFilesCore判定
 function chkFdSrc(fdSrc, base) {
     if (!isestr(fdSrc)) {
         return 'invalid src: must be a non-empty string'
     }
-    if (isRootPath(path.resolve(base, fdSrc))) {
+    let fd = atBase(fdSrc, base)
+    if (fd === '') {
+        return getMsgNoSrc('folder') //取不到工作目錄之相對路徑, 視同不存在
+    }
+    if (!hasUp(fd) && isRootPath(fd)) {
         return msgRoot
     }
-    return fdSrc.includes('\0') ? getMsgNoSrc('folder') : '' //含NUL者不可能存在
+    return fd.includes('\0') ? getMsgNoSrc('folder') : '' //含NUL者不可能存在
 }
 
 
@@ -185,7 +190,7 @@ export function chkKeepParams(fdSrc, dayLimit, opt, base) {
 //  mades: 陣列, 本次執行先前所產出之檔之toMade結果, 不論其日期皆不刪
 //  deleteErrors: 陣列, 刪除失敗之完整路徑與原生錯誤另推入之, 供WBackup寫日誌(回傳值不帶路徑)
 export async function keepFilesCore(fdSrc, dayLimit, opt, inner = {}) {
-    let { base = '', today = ot().format('YYYY-MM-DD'), mades = [], deleteErrors = [] } = inner
+    let { base = getBase(), today = ot().format('YYYY-MM-DD'), mades = [], deleteErrors = [] } = inner
 
     //chkKeepParams, 資料夾只看參數即知不合者先拒絕(根目錄不連線); dayLimit與opt不合者仍先回報資料夾本身之問題
     let { errSrc, errOpt, nLimit, funParseFileName, cf } = chkKeepParams(fdSrc, dayLimit, opt, base)
@@ -194,7 +199,8 @@ export async function keepFilesCore(fdSrc, dayLimit, opt, inner = {}) {
     }
 
     //fdReal, 列舉與刪除用之路徑: 資料夾為連結者取其所指處
-    let fdReal = getSrcReal(path.resolve(base, fdSrc), 'folder')
+    let fd = atPlace(fdSrc, base)
+    let fdReal = fd === '' ? '' : getSrcReal(path.resolve(fd), 'folder')
     if (fdReal === '') {
         return Promise.reject(getMsgNoSrc('folder'))
     }

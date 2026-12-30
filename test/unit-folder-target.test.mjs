@@ -6,7 +6,8 @@ import WBackup from '../src/WBackup.mjs'
 import backupFolder from '../src/backupFolder.mjs'
 import keepFiles from '../src/keepFiles.mjs'
 import isRootFolder, { isRootPath } from '../src/isRootFolder.mjs'
-import atBase, { getBase } from '../src/atBase.mjs'
+import atBase, { getBase, atPlace } from '../src/atBase.mjs'
+import { mkLink, rmTree, listTree } from './tools/linkTools.mjs'
 import withNow from './tools/withNow.mjs'
 import guardFs from './tools/guardFs.mjs'
 import withPosix from './tools/withPosix.mjs'
@@ -121,7 +122,7 @@ describe('unit-folder-target', function() {
     })
 
     after(function() {
-        fs.rmSync(fdTest, { recursive: true, force: true })
+        rmTree(fdTest)
     })
 
     it('RT01 isRootPath: 依寫法判定磁碟根目錄與分享根, 其下之資料夾與只有磁碟代號者(目前目錄)不是', function() {
@@ -319,11 +320,176 @@ describe('unit-folder-target', function() {
         }
         try {
             assert.equal(getBase(), '')
+            assert.equal(atBase('a/', base), `${base}${path.sep}a/`, '執行中取不到工作目錄者仍以原工作目錄為起點')
         }
         finally {
             process.cwd = cwd
         }
         assert.equal(getBase(), base)
+        //base取不到者: 相對路徑無從定位, 不得改以目前之工作目錄代之
+        for (let p of ['a', './a/', '.', '..']) {
+            assert.equal(atBase(p, ''), '', p)
+        }
+        assert.equal(atBase(`${o.fd}/`, ''), `${o.fd}/`)
+    })
+
+    //posix之路徑依作業系統逐段開啟: '..'為前一段所指處之上層
+    let links = { '/box/l': '/box/z/q', '/box/dang': '/usr/none', '/box/loop': '/box/loop', '/box/r': '/usr' }
+    let fdsLink = ['/usr', '/box', '/box/src', '/box/bk', '/box/z', '/box/z/q', '/box/z/bk', '/box/z/src']
+
+    it('RT09 atPlace: posix之路徑含[連結/..]者為作業系統所開啟之處, 不含[..]與只以[..]起首者原字串照用; 連結之目標尚不存在者依其所指, 循環者為空字串(以替身呈現)', async function() {
+        let cs = [
+            ['/box/l/../bk', '/box/z/bk'],
+            ['/box/l/../bk/', '/box/z/bk/'],
+            ['/box/l/..', '/box/z'],
+            ['/box/l/./../../bk', '/box/bk'],
+            ['/box//bk/../bk', '/box/bk'],
+            ['/box/new/../bk', '/box/bk'],
+            ['/box/l/new/../x', '/box/z/q/x'],
+            ['/box/bk/../l', '/box/l'],
+            ['/box/r/..', '/'],
+            ['/box/r/../', '/'],
+            ['/../box', '/../box'],
+            ['../bk', '../bk'],
+            ['../l/../bk', '/box/z/bk'],
+            ['/box/dang/../bk', '/usr/bk'],
+            ['/box/loop/../bk', ''],
+            ['/box/l/bk', '/box/l/bk'],
+            ['/box/./l/', '/box/./l/'],
+            ['/box/..bk/x', '/box/..bk/x'],
+            ['l/../bk', '/box/z/bk'],
+        ]
+        await withPosix(fdsLink, [], async () => {
+            for (let [p, expected] of cs) {
+                let base = p.startsWith('../') ? '/box/src' : '/box'
+                assert.equal(await asCwd(base, () => atPlace(p, base)), expected, p)
+                if (!p.startsWith('/')) { //工作目錄已改變者亦為同一處
+                    let got = await asCwd('/usr', () => atPlace(p, base))
+                    assert.equal(got, path.resolve(base, expected), `${p} (工作目錄已改變)`)
+                }
+            }
+        }, links)
+        assert.equal(atPlace('a/..', process.cwd()), isWin ? 'a/..' : process.cwd())
+        assert.equal(atPlace('a/..', ''), '')
+    })
+
+    it('RT10 posix之[連結/..]: 壓縮, 清理與日誌皆於作業系統所開啟之處, 依寫法消去[..]所得之資料夾不動(以替身呈現)', async function() {
+        let olds = ['/box/bk/20200101.7z', '/box/z/bk/20200101.7z', '/box/z/s.txt']
+        m7z.zipFile = async(src, tar) => {
+            calls.push([src, tar])
+            return { state: 'finish: ' + tar, msg7z: 'Everything is Ok', fpTar: tar }
+        }
+        m7z.zipFolder = m7z.zipFile
+        for (let [k, fn, zip] of [
+            ['keepFiles', () => keepFiles('/box/l/../bk', 30)],
+            ['backupFolder', () => withNow(cNow, () => backupFolder('/box/l/../src', '/box/l/../bk', { dayLimit: 30 })), ['/box/l/../src', `/box/z/bk/${fnNew}`]],
+            ['WBackup', () => WBackup([
+                { func: 'zipFile', src: '/box/l/../s.txt', tar: '/box/l/../bk/n.7z' },
+                { func: 'keepFiles', src: '/box/l/../bk', dayLimit: 30 },
+            ]), ['/box/z/s.txt', '/box/z/bk/n.7z']],
+        ]) {
+            calls = []
+            let r = await withPosix(fdsLink, olds, () => settle(fn), links)
+            assert.equal(r.value.ok, true, `${k}: ${r.value.value}`)
+            assert.deepEqual([r.listed, r.removed, r.made], [['/box/z/bk'], ['/box/z/bk/20200101.7z'], []], k)
+            assert.deepEqual(calls, zip === undefined ? [] : [zip], k)
+        }
+        let r = await withPosix(fdsLink, olds, () => settle(() => WBackup([{ settings: { logFd: '/box/l/../log', logWhenSuccess: true } }])), links)
+        assert.equal(r.value.ok, true)
+        assert.deepEqual(r.made, ['/box/z/log'])
+    })
+
+    it('RT11 posix之[連結/..]為根目錄者拒絕, 不列舉不刪除; 循環之連結視同不存在(以替身呈現)', async function() {
+        for (let [p, msg, msgBf] of [
+            ['/box/r/..', msgSrc, msgTar],
+            ['/box/loop/../bk', 'invalid src: must be an existing folder', 'failed to create fdTar'],
+        ]) {
+            for (let [k, fn, expected] of [
+                ['keepFiles', () => keepFiles(p, 30), msg],
+                ['WBackup', () => WBackup([{ func: 'keepFiles', src: p, dayLimit: 30 }]), msg],
+                ['backupFolder', () => backupFolder('/box/src', p, { dayLimit: 30 }), msgBf],
+            ]) {
+                let r = await withPosix(fdsLink, ['/20200101.7z', '/box/bk/20200101.7z', '/box/z/bk/20200101.7z'], () => settle(fn), links)
+                assert.equal(r.value.ok, false, `${k} ${p}`)
+                assert.equal(r.value.value.message ?? r.value.value, expected, `${k} ${p}`)
+                assert.deepEqual([r.listed, r.removed, r.made], [[], [], []], `${k} ${p}`)
+            }
+        }
+        assert.deepEqual(calls, [])
+    })
+
+    it('RT12 posix之[連結/..]以真連結執行: 複製, 備份, 清理與日誌為同一處(Windows依寫法換算, 略過)', async function() {
+        if (isWin) {
+            this.skip()
+        }
+        let o = mk('rt12')
+        for (let p of ['z/q', 'z/tar', 'z/bf']) {
+            fs.mkdirSync(`${o.fd}/${p}`, { recursive: true })
+        }
+        for (let p of ['z/tar', 'z/bf']) {
+            fs.writeFileSync(`${o.fd}/${p}/20200102.7z`, 'x', 'utf8')
+        }
+        mkLink(`${o.fd}/z/q`, `${o.fd}/l`)
+        let up = `${o.fd}/l/..`
+        let r = await settle(() => WBackup([
+            { settings: { logFd: `${up}/log`, logWhenSuccess: true } },
+            { func: 'copyFile', src: o.fpSrc, tar: `${up}/tar/c.txt` },
+            { func: 'copyFolder', src: o.fdSrc, tar: `${up}/cf` },
+            { func: 'zipFile', src: `${up}/tar/c.txt`, tar: `${up}/tar/z.7z` },
+            { func: 'keepFiles', src: `${up}/tar`, dayLimit: 30 },
+        ]))
+        assert.equal(r.ok, false)
+        assert.equal(r.value, 'invalid fnt[c], invalid fnt[z]') //非日期檔名者照常回報
+        r = await withNow(cNow, () => settle(() => backupFolder(o.fdSrc, `${up}/bf`, { dayLimit: 30 })))
+        assert.equal(r.value.msg?.keep, `done: ${up}/bf`, String(r.value))
+        let ls = listTree(o.fd)
+        assert.equal(ls.filter((p) => /^z\/log\/error-\d+\.log$/.test(p)).length, 1)
+        assert.deepEqual(ls.filter((p) => !p.startsWith('z/log/')), ['l@', 'src/', 'src/data.txt', 'tar/', 'tar/20200101.7z', 'z/', 'z/bf/', `z/bf/${fnNew}`, 'z/cf/', 'z/cf/data.txt', 'z/q/', 'z/tar/', 'z/tar/c.txt', 'z/tar/z.7z'])
+    })
+
+    it('RT13 取不到工作目錄: 相對路徑以固定訊息拒絕, 不改以其他位置代之, 絕對路徑照常執行; 日誌寫不出只通報', async function() {
+        let o = mk('rt13')
+        let cwd = process.cwd
+        let logs = []
+        let noCwd = async (fn) => {
+            let log = console.log
+            process.cwd = () => {
+                throw Object.assign(new Error('ENOENT: no such file or directory, uv_cwd'), { code: 'ENOENT' })
+            }
+            console.log = (...a) => logs.push(a.join(' '))
+            try {
+                return await Promise.resolve().then(fn).then((value) => ({ ok: true, value }), (err) => ({ ok: false, value: err?.message ?? err }))
+            }
+            finally {
+                process.cwd = cwd
+                console.log = log
+            }
+        }
+        let [msgFile, msgFolder] = ['file', 'folder'].map((k) => `invalid src: must be an existing ${k}`)
+        for (let [step, msg] of [
+            [{ func: 'zipFile', src: 'a.txt', tar: `${o.fd}/x.7z` }, msgFile],
+            [{ func: 'unzip', src: 'a.7z', tar: `${o.fd}/x` }, msgFile],
+            [{ func: 'copyFile', src: 'a.txt', tar: `${o.fd}/x.txt` }, msgFile],
+            [{ func: 'zipFolder', src: '.', tar: `${o.fd}/x.7z` }, msgFolder],
+            [{ func: 'copyFolder', src: 'src', tar: `${o.fd}/x` }, msgFolder],
+            [{ func: 'keepFiles', src: 'tar', dayLimit: 30 }, msgFolder],
+            [{ func: 'zipFile', src: o.fpSrc, tar: 'x.7z' }, 'invalid fpTar'],
+            [{ func: 'copyFile', src: o.fpSrc, tar: 'x.txt' }, 'invalid fpTar: must be a non-empty string'],
+        ]) {
+            assert.deepEqual(await noCwd(() => WBackup([step])), { ok: false, value: msg }, `${step.func} ${step.src}`)
+        }
+        assert.deepEqual(await noCwd(() => keepFiles('tar', 30)), { ok: false, value: msgFolder })
+        assert.deepEqual(await noCwd(() => backupFolder(o.fdSrc, 'tar', { dayLimit: 30 })), { ok: false, value: 'failed to create fdTar' })
+        assert.deepEqual(listTree(o.fd), ['src/', 'src/data.txt', 'tar/', 'tar/20200101.7z'])
+
+        let r = await noCwd(() => WBackup([
+            { settings: { logFd: 'log', logWhenSuccess: true } },
+            { func: 'copyFile', src: o.fpSrc, tar: `${o.fd}/c.txt` },
+            { func: 'keepFiles', src: o.fdTar, dayLimit: 30 },
+        ]))
+        assert.equal(r.ok, true, String(r.value))
+        assert.deepEqual(logs, ['output success failed: can not locate logFd'])
+        assert.deepEqual(listTree(o.fd), ['c.txt', 'src/', 'src/data.txt', 'tar/'])
     })
 
 })

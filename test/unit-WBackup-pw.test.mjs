@@ -206,6 +206,13 @@ describe('unit-WBackup-pw', function() {
             assert.deepStrictEqual(r3, { ok: false, value: msgOpt })
         })
 
+        it('W07b backupFolder: opt.pw含NUL者以w-zip之同一訊息reject, 不建立目標資料夾, 壓縮未被呼叫', async function() {
+            let o = mk('w07b')
+            assert.deepStrictEqual(await settle(backupFolder(o.fdSrc, o.fdTar, { pw: 'a\0b' })), { ok: false, value: 'invalid opt.pw: must not contain a NUL character' })
+            assert.ok(!fs.existsSync(o.fdTar))
+            assert.strictEqual(calls.length, 0)
+        })
+
         it('W08 backupFolder: opt.pw未給或空字串不加密, 字串者原值傳入; opt未給或null照常', async function() {
             let cases = [
                 ['opt-undefined', undefined, ''], ['opt-null', null, ''], ['absent', {}, ''], ['undefined', { pw: undefined }, ''],

@@ -223,6 +223,19 @@ describe('unit-WBackup-made', function() {
         }
     })
 
+    it('MK09 copyFile之目標即來源本身(含不同寫法): 沒有寫入, 不是本次之產出, 逾期者照刪; 複製到他處者不刪', async function() {
+        let o = mk()
+        let fp = path.join(o.fdKeep, '20190102.txt')
+        let r = await run([
+            { func: 'copyFile', src: fp, tar: fp },
+            { func: 'copyFile', src: fp, tar: `${o.fd}/src/../keep/./20190102.txt` },
+            { func: 'copyFile', src: fp, tar: path.join(o.fdKeep, '20190103.txt') },
+            o.keep,
+        ])
+        assert.equal(r.ok, true, String(r.value))
+        assert.deepEqual(o.ls(), ['20190103.txt'])
+    })
+
     it('Z01 真7-Zip:目標沒有副檔名, 以句點或空白結尾(後二者僅Windows): 產出之檔不刪, 其他逾期者照刪(無7-Zip則略過)', async function() {
         if (!fs.existsSync(fp7z)) {
             this.skip()
