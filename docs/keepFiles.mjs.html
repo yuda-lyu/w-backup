@@ -58,7 +58,7 @@ import isfun from 'wsemi/src/isfun.mjs'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
 import fsGetFilesInFolder from 'wsemi/src/fsGetFilesInFolder.mjs'
 import fsRealPath from 'wsemi/src/fsRealPath.mjs'
-import getSrcReal from './getSrcReal.mjs'
+import getSrcReal, { getMsgNoSrc } from './getSrcReal.mjs'
 import isRootFolder, { isRootPath } from './isRootFolder.mjs'
 
 
@@ -84,19 +84,19 @@ function acceptPromise(v) {
 }
 
 
-//genIsMade, 產生「是否為fps所列之檔」之判定(fps為同一次執行先前步驟所產出者之絕對路徑): 檔名相同(不分大小寫)且實際位置相同, 位置取不到者亦視為是(寧可不刪)
-function genIsMade(fps) {
-    let ms = fps.map((fp) => ({ fp, name: path.basename(fp).toLowerCase() }))
+//toMade, 登記一個剛產出之檔fp(實際產出者之絕對路徑, 不是設定所給之目標): real為其實際位置(取不到為null), name為其檔名
+//  須於產出之當下呼叫: 其後之步驟可能搬動或刪除該檔, 清理時已取不到
+export function toMade(fp) {
+    let real = fsRealPath(fp)
+    return { real, name: path.basename(real ?? fp).toLowerCase() }
+}
+
+
+//genIsMade, 產生「是否為本次執行所產出之檔」之判定(mades為各產出檔之toMade結果): 實際位置相同者為是, 不看檔名; 任一方之位置取不到者改比檔名(不分大小寫), 寧可不刪
+function genIsMade(mades) {
     return (v) => {
-        let real = null
-        return ms.some((m) => {
-            if (m.name !== v.name.toLowerCase()) {
-                return false
-            }
-            real = real ?? fsRealPath(v.path)
-            let r = fsRealPath(m.fp)
-            return real === null || r === null || r === real
-        })
+        let real = fsRealPath(v.path)
+        return mades.some((m) => real === null || m.real === null ? m.name === v.name.toLowerCase() : m.real === real)
     }
 }
 
@@ -170,41 +170,29 @@ async function keepFiles(fdSrc, dayLimit, opt = {}) {
 }
 
 
-//keepFilesCore, keepFiles之本體; inner為套件內部呼叫者所給:
-//  base: 相對路徑之起點, 未給者為目前工作目錄
-//  today: 今日之'YYYY-MM-DD', 使檔名與清理用同一日(執行跨過午夜者亦然), 未給者取現在
-//  nameNew: 本次剛產出之檔名, 不論其日期皆不刪
-//  fpsMade: 陣列, 同一次執行先前步驟所產出之檔之絕對路徑, 不論其日期皆不刪
-//  deleteErrors: 陣列, 刪除失敗之完整路徑與原生錯誤另推入之, 供WBackup寫日誌(回傳值不帶路徑)
-export async function keepFilesCore(fdSrc, dayLimit, opt, inner = {}) {
-    let { base = '', today = ot().format('YYYY-MM-DD'), nameNew = null, fpsMade = [], deleteErrors = [] } = inner
+//msgRoot, 清理對象為磁碟根目錄或分享根時之固定訊息
+let msgRoot = 'invalid src: must not be a root folder'
 
-    //check fdSrc, 非非空字串者以固定訊息拒絕, 不回顯值
+
+//chkFdSrc, 清理對象中只看參數即知不合者, 回傳固定訊息(不回顯值), 合者回傳空字串; 是否存在, 是否經連結指到根目錄者於keepFilesCore判定
+function chkFdSrc(fdSrc, base) {
     if (!isestr(fdSrc)) {
-        return Promise.reject('invalid src: must be a non-empty string')
+        return 'invalid src: must be a non-empty string'
     }
+    if (isRootPath(path.resolve(base, fdSrc))) {
+        return msgRoot
+    }
+    return fdSrc.includes('\0') ? getMsgNoSrc('folder') : '' //含NUL者不可能存在
+}
 
-    //check, 磁碟根目錄與分享根不清理: 依寫法即可知者先拒絕(不連線), 經連結指到者於取得實際路徑後拒絕
-    let msgRoot = 'invalid src: must not be a root folder'
-    let fdAbs = path.resolve(base, fdSrc)
-    if (isRootPath(fdAbs)) {
-        return Promise.reject(msgRoot)
-    }
 
-    //fdReal, 列舉與刪除用之路徑: 資料夾為連結者取其所指處
-    let fdReal = getSrcReal(fdAbs, 'folder')
-    if (fdReal === '') {
-        return Promise.reject('invalid src: must be an existing folder')
-    }
-    if (isRootFolder(fdReal)) {
-        return Promise.reject(msgRoot)
-    }
+//parseKeepOpt, 決定刪除範圍之參數: 給了而無效者拒絕, 不改用預設或他種進位之解讀; 回傳{ error }(固定訊息), 皆合者error為空字串而另有轉換後之各值
+function parseKeepOpt(dayLimit, opt) {
 
-    //check, 決定刪除範圍之參數: 給了而無效者拒絕, 不改用預設或他種進位之解讀
+    //dayLimit
     if (!iseint(dayLimit, { min: 1 })) {
-        return Promise.reject('invalid dayLimit: must be a positive integer')
+        return { error: 'invalid dayLimit: must be a positive integer' }
     }
-    dayLimit = Number(dayLimit)
 
     //opt, 其鍵皆決定刪除範圍: opt不可讀, 鍵讀取拋錯, 或給了而無效者拒絕
     let fmt = null
@@ -215,7 +203,7 @@ export async function keepFilesCore(fdSrc, dayLimit, opt, inner = {}) {
         funParseFileName = rd.strict('funParseFileName', null, isfun, 'a function')
     }
     catch (err) {
-        return Promise.reject(err.message)
+        return { error: err.message }
     }
 
     //fmt, 給了而不支援者拒絕而非改用預設: 清理為刪除操作, 改用預設即依使用者未指定之格式刪檔
@@ -224,7 +212,48 @@ export async function keepFilesCore(fdSrc, dayLimit, opt, inner = {}) {
     }
     let cf = isestr(fmt) ? compileFormat(fmt) : null
     if (cf === null) {
-        return Promise.reject('invalid format: only YYYY or YY, MM and DD (each exactly once) with non-alphanumeric separators')
+        return { error: 'invalid format: only YYYY or YY, MM and DD (each exactly once) with non-alphanumeric separators' }
+    }
+
+    return { error: '', nLimit: Number(dayLimit), funParseFileName, cf }
+}
+
+
+//chkKeepParams, 清理之參數中只看參數即知不合者之唯一判定處, 供keepFilesCore與WBackup之執行前檢查共用: 回傳{ errSrc, errOpt, ...轉換後之各值 }, 兩訊息為空字串即皆合
+export function chkKeepParams(fdSrc, dayLimit, opt, base) {
+    let { error, ...r } = parseKeepOpt(dayLimit, opt)
+    return { errSrc: chkFdSrc(fdSrc, base), errOpt: error, ...r }
+}
+
+
+//keepFilesCore, keepFiles之本體; inner為套件內部呼叫者所給:
+//  base: 相對路徑之起點, 未給者為目前工作目錄
+//  today: 今日之'YYYY-MM-DD', 使檔名與清理用同一日(執行跨過午夜者亦然), 未給者取現在
+//  mades: 陣列, 本次執行先前所產出之檔之toMade結果, 不論其日期皆不刪
+//  deleteErrors: 陣列, 刪除失敗之完整路徑與原生錯誤另推入之, 供WBackup寫日誌(回傳值不帶路徑)
+export async function keepFilesCore(fdSrc, dayLimit, opt, inner = {}) {
+    let { base = '', today = ot().format('YYYY-MM-DD'), mades = [], deleteErrors = [] } = inner
+
+    //chkKeepParams, 資料夾只看參數即知不合者先拒絕(根目錄不連線); dayLimit與opt不合者仍先回報資料夾本身之問題
+    let { errSrc, errOpt, nLimit, funParseFileName, cf } = chkKeepParams(fdSrc, dayLimit, opt, base)
+    if (errSrc !== '') {
+        return Promise.reject(errSrc)
+    }
+
+    //fdReal, 列舉與刪除用之路徑: 資料夾為連結者取其所指處
+    let fdReal = getSrcReal(path.resolve(base, fdSrc), 'folder')
+    if (fdReal === '') {
+        return Promise.reject(getMsgNoSrc('folder'))
+    }
+
+    //check, 磁碟根目錄與分享根不清理, 含經連結指到者
+    if (isRootFolder(fdReal)) {
+        return Promise.reject(msgRoot)
+    }
+
+    //check, 決定刪除範圍之參數
+    if (errOpt !== '') {
+        return Promise.reject(errOpt)
     }
 
     //vfps, 僅列舉fdReal下第1層之檔案, 不進入子資料夾(opt.levelLimit未給會窮舉全部層級, 故須明給1)
@@ -235,7 +264,7 @@ export async function keepFilesCore(fdSrc, dayLimit, opt, inner = {}) {
     let msToday = Date.parse(today)
 
     //isMade
-    let isMade = genIsMade(fpsMade)
+    let isMade = genIsMade(mades)
 
     //each
     let errs = []
@@ -268,7 +297,7 @@ export async function keepFilesCore(fdSrc, dayLimit, opt, inner = {}) {
         // console.log('diff', i)
 
         //check, 本次剛產出之檔不刪: 其日期依format解讀後可能為逾期(如檔名為年月日而format為年日月), 或產出後已跨過午夜
-        if (i &lt;= dayLimit || v.name === nameNew || isMade(v)) {
+        if (i &lt;= nLimit || isMade(v)) {
             return true //跳出換下一個
         }
 
@@ -315,7 +344,7 @@ export default keepFiles
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Tue Dec 29 2026 19:49:09 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Wed Dec 30 2026 12:47:35 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>

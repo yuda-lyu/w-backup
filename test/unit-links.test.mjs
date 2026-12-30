@@ -104,7 +104,7 @@ describe('unit-links', function() {
         for (let k of Object.keys(real7z)) {
             m7z[k] = async(src, tar) => {
                 calls.push([k, src, tar])
-                return { state: 'finish: ' + tar, msg7z: 'Everything is Ok' }
+                return { state: 'finish: ' + tar, msg7z: 'Everything is Ok', fpTar: path.resolve(tar) }
             }
         }
     })
@@ -318,7 +318,7 @@ describe('unit-links', function() {
         fs.mkdirSync(fdSrc)
         m7z.zipFolder = async(src, tar) => {
             fs.writeFileSync(tar, 'zipped', 'utf8')
-            return { state: 'finish: ' + tar, msg7z: 'Everything is Ok' }
+            return { state: 'finish: ' + tar, msg7z: 'Everything is Ok', fpTar: path.resolve(tar) }
         }
         let r = await settle(() => withNow(cNow, () => backupFolder(fdSrc, o.lnk)))
         assert.deepStrictEqual(r, { ok: true, value: { state: 'success', msg: { zip: `finish: ${o.lnk}/${cYesterday}.7z`, keep: `done: ${o.lnk}` } } })

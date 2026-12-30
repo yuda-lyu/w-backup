@@ -88,7 +88,7 @@ describe('unit-7z-result', function() {
     it('R702 三個步驟: 無成功字樣者以固定訊息拒絕, 其後之步驟不執行而舊備份仍在; 原輸出只寫入排錯行且遮罩密碼', async function() {
         for (let func of ['zipFile', 'zipFolder', 'unzip']) {
             let o = mk(`r702-${func}`)
-            m7z[func] = async(src, tar) => ({ state: 'finish: ' + tar, msg7z: outBad })
+            m7z[func] = async(src, tar) => ({ state: 'finish: ' + tar, msg7z: outBad, fpTar: path.resolve(tar) })
             let r = await settle(() => WBackup([{ settings: { logFd: o.logFd } }, o.steps[func], o.keep, o.steps.zipFile]))
             assert.deepEqual(r, { ok: false, value: msg }, func)
             assert.deepEqual(fs.readdirSync(o.fdTar), ['20200101.7z'], func)
@@ -99,7 +99,7 @@ describe('unit-7z-result', function() {
 
     it('R703 backupFolder: 無成功字樣者以固定訊息拒絕, 不清理', async function() {
         let o = mk('r703')
-        m7z.zipFolder = async(src, tar) => ({ state: 'finish: ' + tar, msg7z: outBad })
+        m7z.zipFolder = async(src, tar) => ({ state: 'finish: ' + tar, msg7z: outBad, fpTar: path.resolve(tar) })
         assert.deepEqual(await settle(() => backupFolder(o.fdSrc, o.fdTar, { dayLimit: 30 })), { ok: false, value: msg })
         assert.deepEqual(fs.readdirSync(o.fdTar), ['20200101.7z'])
     })
@@ -108,14 +108,14 @@ describe('unit-7z-result', function() {
         for (let [i, res] of [{ msg7z: outOk }, { msg7z: '' }, {}, { msg7z: outOk, state: undefined }].entries()) {
             for (let func of ['zipFile', 'zipFolder', 'unzip']) {
                 let o = mk(`r704-${func}-${i}`)
-                m7z[func] = async(src, tar) => ({ state: 'finish: ' + tar, ...res })
+                m7z[func] = async(src, tar) => ({ state: 'finish: ' + tar, ...res, fpTar: path.resolve(tar) })
                 let r = await settle(() => WBackup([o.steps[func], o.keep]))
                 assert.equal(r.ok, true, `${func} ${i}`)
                 assert.equal(r.value[0], [`${func} done: ${o.steps[func].tar}`, `${func} [object Object]`, `${func} [object Object]`, `${func} `][i])
                 assert.deepEqual(fs.readdirSync(o.fdTar), [], `${func} ${i}`)
             }
             let o = mk(`r704-backupFolder-${i}`)
-            m7z.zipFolder = async(src, tar) => ({ state: 'finish: ' + tar, ...res })
+            m7z.zipFolder = async(src, tar) => ({ state: 'finish: ' + tar, ...res, fpTar: path.resolve(tar) })
             let r = await settle(() => backupFolder(o.fdSrc, o.fdTar, { dayLimit: 30 }))
             assert.equal(r.ok, true)
             assert.deepEqual(fs.readdirSync(o.fdTar), [])

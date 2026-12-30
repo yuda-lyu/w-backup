@@ -98,7 +98,7 @@ describe('unit-WBackup-settings', function() {
         }
         m7z.zipFile = async(src, tar) => {
             fs.writeFileSync(tar, 'zipped', 'utf8')
-            return { state: 'finish: ' + tar, msg7z: 'Everything is Ok' }
+            return { state: 'finish: ' + tar, msg7z: 'Everything is Ok', fpTar: path.resolve(tar) }
         }
     })
 
@@ -319,10 +319,11 @@ describe('unit-WBackup-settings', function() {
         }
         //清理失敗者之錯誤日誌亦見得到
         let { o, fd } = mkKeep()
-        await run([{ settings: { logFd: o.logFd } }, { func: 'keepFiles', src: fd, dayLimit: 0, fileType: 'zip' }])
+        let fdNone = path.join(fd, 'none')
+        await run([{ settings: { logFd: o.logFd } }, { func: 'keepFiles', src: fdNone, dayLimit: 30, fileType: 'zip' }])
         assert.deepStrictEqual(logs(o.logFd)[0][1].split('\n').slice(1).map((v) => JSON.parse(v)), [
-            { step: 'keepFiles', src: fd, tar: null, error: wType },
-            { step: 'keepFiles', src: fd, tar: null, error: 'invalid dayLimit: must be a positive integer' },
+            { step: 'keepFiles', src: fdNone, tar: null, error: wType },
+            { step: 'keepFiles', src: fdNone, tar: null, error: 'invalid src: must be an existing folder' },
         ])
     })
 

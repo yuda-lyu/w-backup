@@ -111,7 +111,7 @@ describe('unit-folder-target', function() {
             if (path.resolve(tar).startsWith(fdTest + path.sep)) {
                 fs.writeFileSync(tar, 'zip', 'utf8')
             }
-            return { state: 'finish: ' + tar, msg7z: 'Everything is Ok' }
+            return { state: 'finish: ' + tar, msg7z: 'Everything is Ok', fpTar: path.resolve(tar) }
         }
         Object.assign(m7z, { zipFolder: stub, zipFile: stub })
     })
@@ -223,7 +223,7 @@ describe('unit-folder-target', function() {
             let olds = [...new Set(['/box', '/box/bk', '/box/a/bk', fd])].map((p) => `${p}/20200101.7z`)
             m7z.zipFolder = async(src, tar) => {
                 calls.push(tar)
-                return { state: 'finish: ' + tar, msg7z: 'Everything is Ok' }
+                return { state: 'finish: ' + tar, msg7z: 'Everything is Ok', fpTar: path.resolve(tar) }
             }
             for (let [k, fn] of Object.entries({
                 backupFolder: () => backupFolder('/box/src', fdTar, { dayLimit: 30 }),
@@ -263,7 +263,7 @@ describe('unit-folder-target', function() {
             m7z[k] = async (src, tar) => {
                 gots.push([k, path.resolve(src), path.resolve(tar)])
                 process.chdir(fdOther)
-                return { state: 'finish: ' + tar, msg7z: 'Everything is Ok' }
+                return { state: 'finish: ' + tar, msg7z: 'Everything is Ok', fpTar: path.resolve(tar) }
             }
         }
         await inFolder(o.fd, async () => {
@@ -288,7 +288,7 @@ describe('unit-folder-target', function() {
             m7z.zipFolder = async (src, tar) => {
                 fs.writeFileSync(tar, 'zip', 'utf8')
                 process.chdir(fdOther)
-                return { state: 'finish: ' + tar, msg7z: 'Everything is Ok' }
+                return { state: 'finish: ' + tar, msg7z: 'Everything is Ok', fpTar: path.resolve(tar) }
             }
             let r = await withNow(cNow, () => settle(() => backupFolder('src', 'tar', { dayLimit: 30 })))
             assert.equal(r.value.msg.keep, 'done: tar')

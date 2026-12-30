@@ -121,7 +121,7 @@ describe('unit-WBackup-snapshot', function() {
             m7z[k] = async(src, tar, opt) => {
                 calls.push(k === 'unzip' ? [k, tar] : [k, tar, opt.level, opt.pw])
                 onZip(k)
-                return { state: 'finish: ' + tar, msg7z: 'Everything is Ok' }
+                return { state: 'finish: ' + tar, msg7z: 'Everything is Ok', fpTar: path.resolve(tar) }
             }
         }
         m7z.setProg = (fp) => {
@@ -196,7 +196,7 @@ describe('unit-WBackup-snapshot', function() {
         assert.deepEqual(reads, sync)
     })
 
-    it('SN04 步驟之鍵讀取拋錯: 前面之步驟照常執行, 至該步驟才以拋出之值拒絕, 其後之步驟不執行', async function() {
+    it('SN04 步驟之鍵讀取拋錯: 執行前即以拋出之值整次拒絕, 前後之步驟皆不執行, 該鍵只讀一次', async function() {
         for (let k of ['src', 'tar']) {
             calls = []
             let o = mk()
@@ -211,12 +211,12 @@ describe('unit-WBackup-snapshot', function() {
             })
             let r = await settle(() => WBackup([o.inp[0], { settings: { logFd: o.at('log') } }, step, o.inp[6]]))
             assert.deepEqual(r, { ok: false, value: 'read-boom' }, k)
-            assert.deepEqual(calls.map((c) => c[0]), ['zipFile'], k)
+            assert.deepEqual(calls, [], k)
             assert.equal(fs.readdirSync(o.at('keep')).length, 1, k)
             assert.equal(n, 1, k)
             //排錯行: 讀得到之欄為設定值, 讀不到者如實註明
             let d = JSON.parse(fs.readFileSync(o.at('log', fs.readdirSync(o.at('log'))[0]), 'utf8').split('\n').pop())
-            assert.deepEqual(d, { step: 'copyFile', src: o.inp[3].src, tar: o.inp[3].tar, error: 'read-boom', [k]: '(unreadable)' }, k)
+            assert.deepEqual(d, { step: 'copyFile', src: o.inp[3].src, tar: o.inp[3].tar, error: 'read-boom', stepNo: 3, [k]: '(unreadable)' }, k)
         }
     })
 

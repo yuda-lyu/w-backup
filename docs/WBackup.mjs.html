@@ -54,7 +54,6 @@ import each from 'lodash-es/each.js'
 import genPm from 'wsemi/src/genPm.mjs'
 import cstr from 'wsemi/src/cstr.mjs'
 import isPlainObj from 'wsemi/src/isPlainObj.mjs'
-import isstr from 'wsemi/src/isstr.mjs'
 import isestr from 'wsemi/src/isestr.mjs'
 import isbol from 'wsemi/src/isbol.mjs'
 import iseint from 'wsemi/src/iseint.mjs'
@@ -71,11 +70,12 @@ import getDiagSecrets from 'wsemi/src/getDiagSecrets.mjs'
 import genDiagStreamMasker from 'wsemi/src/genDiagStreamMasker.mjs'
 // import mZip from 'w-zip/src/mZip.mjs'
 import m7z from 'w-zip/src/m7z.mjs'
-import { keepFilesCore } from './keepFiles.mjs'
+import { keepFilesCore, toMade } from './keepFiles.mjs'
 import checkSteps, { stepKeys, settingsStepKeys, settingsKeys } from './checkSteps.mjs'
+import chkParams, { rep, getPw, getKeepArgs } from './chkParams.mjs'
 import atBase, { getBase } from './atBase.mjs'
 import chk7z from './chk7z.mjs'
-import getSrcReal from './getSrcReal.mjs'
+import getSrcReal, { getMsgNoSrc } from './getSrcReal.mjs'
 import toFixedErr from './toFixedErr.mjs'
 import genCopyFunLog from './genCopyFunLog.mjs'
 
@@ -277,34 +277,6 @@ function listStray(t) {
 }
 
 
-//getPw, 密碼為安全相關參數: 未給(undefined, null)為''(不加密), 字串原值回傳, 其餘(含讀取拋錯者)回傳null供呼叫端拒絕(不得改為不加密)
-function getPw(snap) {
-    try {
-        let pw = snap.pw
-        if (snap.bad) {
-            return null
-        }
-        if (pw === undefined || pw === null) {
-            return ''
-        }
-        return isstr(pw) ? pw : null
-    }
-    catch (err) {
-        return null //判型拋錯亦屬無效
-    }
-}
-
-
-//rep, 置換路徑內之日期樣板: '{today}'與'{yesterday}'為YYYYMMDD, 其後接dayjs之格式者依該格式(如'{todayYYYY-MM-DD}'); d為該步驟開始之時刻, 同一步驟之全部樣板共用
-//  樣板內不得再含大括號, 未閉合之'{today'等原樣保留, 不與其後之'}'配對
-function rep(c, d) {
-    return c.replace(/\{(today|yesterday)([^{}]*)\}/g, (m, name, fmt) => {
-        let day = name === 'yesterday' ? d.add(-1, 'days') : d
-        return day.format(fmt === '' ? 'YYYYMMDD' : fmt)
-    })
-}
-
-
 //ck7z, 7-Zip完成者回傳該步驟之訊息, 未完成者以固定訊息拒絕(其後之步驟不執行), 原輸出只留給排錯行
 function ck7z(r, ctx) {
     let { out, error } = chk7z(r)
@@ -321,34 +293,16 @@ function ck7z(r, ctx) {
 }
 
 
-async function unzip(v, ctx) {
-
-    //params
-    let src = get(v, 'src', null)
-    let tar = get(v, 'tar', null)
-    Object.assign(ctx, { src, tar }) //排錯行用本次讀得之值, 不另讀
-
-    //check
-    if (!isestr(src)) {
-        return Promise.reject('invalid src: must be a non-empty string')
-    }
-    if (!isestr(tar)) {
-        return Promise.reject('invalid tar: must be a non-empty string')
-    }
-
-    //rep
-    src = rep(src, ctx.d)
-    tar = rep(tar, ctx.d)
-    Object.assign(ctx, { src, tar })
+async function unzip(ctx) {
 
     //srcReal, 交給依賴元件之來源: 來源為連結者取其所指處
-    let srcReal = getSrcReal(atBase(src, ctx.base), 'file')
+    let srcReal = getSrcReal(atBase(ctx.src, ctx.base), 'file')
     if (srcReal === '') {
-        return Promise.reject('invalid src: must be an existing file')
+        return Promise.reject(getMsgNoSrc('file'))
     }
 
     //unzip
-    let r = await m7z.unzip(srcReal, atBase(tar, ctx.base))
+    let r = await m7z.unzip(srcReal, atBase(ctx.tar, ctx.base))
 
     //ck7z
     r = ck7z(r, ctx)
@@ -357,89 +311,54 @@ async function unzip(v, ctx) {
 }
 
 
-async function copyFile(v, ctx) {
-
-    //params
-    let src = get(v, 'src', null)
-    let tar = get(v, 'tar', null)
-    Object.assign(ctx, { src, tar }) //排錯行用本次讀得之值, 不另讀
-
-    //check
-    if (!isestr(src)) {
-        return Promise.reject('invalid src: must be a non-empty string')
-    }
-    if (!isestr(tar)) {
-        return Promise.reject('invalid tar: must be a non-empty string')
-    }
-
-    //rep
-    src = rep(src, ctx.d)
-    tar = rep(tar, ctx.d)
-    Object.assign(ctx, { src, tar })
+async function copyFile(ctx) {
 
     //srcReal, 交給依賴元件之來源: 來源為連結者取其所指處
-    let srcReal = getSrcReal(atBase(src, ctx.base), 'file')
+    let srcReal = getSrcReal(atBase(ctx.src, ctx.base), 'file')
     if (srcReal === '') {
-        return Promise.reject('invalid src: must be an existing file')
+        return Promise.reject(getMsgNoSrc('file'))
     }
 
     //fsCopyFile, 目標之上層不存在時建立; 原生錯誤被改為固定詞彙時由funLog交出原錯誤, 收入排錯行(回傳值不變)
     ctx.copyErrors = []
-    let r = fsCopyFile(srcReal, atBase(tar, ctx.base), { funLog: genCopyFunLog(ctx.copyErrors) })
+    let fpTar = atBase(ctx.tar, ctx.base)
+    let r = fsCopyFile(srcReal, fpTar, { funLog: genCopyFunLog(ctx.copyErrors) })
 
     //check
     if (r.error) {
         return Promise.reject(r.error)
     }
 
-    return 'done: ' + tar
+    //toMade, 登記寫入之目標(為連結者其所指之檔即產出)
+    ctx.mades.push(toMade(fpTar))
+
+    return 'done: ' + ctx.tar
 }
 
 
-async function zipFile(v, ctx) {
-
-    //params
-    let src = get(v, 'src', null)
-    let tar = get(v, 'tar', null)
-    Object.assign(ctx, { src, tar }) //排錯行用本次讀得之值, 不另讀
-
-    //check
-    if (!isestr(src)) {
-        return Promise.reject('invalid src: must be a non-empty string')
-    }
-    if (!isestr(tar)) {
-        return Promise.reject('invalid tar: must be a non-empty string')
-    }
-
-    //pw, 於任何讀寫檔之前判定
-    let pw = getPw(ctx.pwSnap)
-    if (pw === null) {
-        return Promise.reject('invalid pw: must be a string')
-    }
-
-    //rep
-    src = rep(src, ctx.d)
-    tar = rep(tar, ctx.d)
-    Object.assign(ctx, { src, tar })
+async function zipFile(ctx) {
 
     //srcReal, 交給依賴元件之來源: 來源為連結者取其所指處
-    let srcReal = getSrcReal(atBase(src, ctx.base), 'file')
+    let srcReal = getSrcReal(atBase(ctx.src, ctx.base), 'file')
     if (srcReal === '') {
-        return Promise.reject('invalid src: must be an existing file')
+        return Promise.reject(getMsgNoSrc('file'))
     }
 
     //level, 0~9之整數(0為僅儲存), 其餘(含讀取拋錯)取預設1
-    let level = readKey(v, 'level').v
+    let level = readKey(ctx.v, 'level').v
     level = iseint(level, { min: 0, max: 9 }) ? Number(level) : 1
 
     //opt
     let opt = {
         level,
-        pw,
+        pw: getPw(ctx.pwSnap),
     }
 
     //zipFile
-    let r = await m7z.zipFile(srcReal, atBase(tar, ctx.base), opt)
+    let r = await m7z.zipFile(srcReal, atBase(ctx.tar, ctx.base), opt)
+
+    //toMade, 登記實際產出之檔(w-zip會補副檔名或去除檔名尾端之字元, 與所給之目標不一定相同)
+    ctx.mades.push(toMade(r.fpTar))
 
     //ck7z
     r = ck7z(r, ctx)
@@ -448,89 +367,50 @@ async function zipFile(v, ctx) {
 }
 
 
-async function copyFolder(v, ctx) {
-
-    //params
-    let src = get(v, 'src', null)
-    let tar = get(v, 'tar', null)
-    Object.assign(ctx, { src, tar }) //排錯行用本次讀得之值, 不另讀
-
-    //check
-    if (!isestr(src)) {
-        return Promise.reject('invalid src: must be a non-empty string')
-    }
-    if (!isestr(tar)) {
-        return Promise.reject('invalid tar: must be a non-empty string')
-    }
-
-    //rep
-    src = rep(src, ctx.d)
-    tar = rep(tar, ctx.d)
-    Object.assign(ctx, { src, tar })
+async function copyFolder(ctx) {
 
     //srcReal, 交給依賴元件之來源: 來源為連結者取其所指處
-    let srcReal = getSrcReal(atBase(src, ctx.base), 'folder')
+    let srcReal = getSrcReal(atBase(ctx.src, ctx.base), 'folder')
     if (srcReal === '') {
-        return Promise.reject('invalid src: must be an existing folder')
+        return Promise.reject(getMsgNoSrc('folder'))
     }
 
     //fsCopyFolder, 原生錯誤被改為固定詞彙時由funLog交出出錯處之相對路徑與原錯誤, 收入排錯行(回傳值不變)
     ctx.copyErrors = []
-    let r = fsCopyFolder(srcReal, atBase(tar, ctx.base), { funLog: genCopyFunLog(ctx.copyErrors) })
+    let r = fsCopyFolder(srcReal, atBase(ctx.tar, ctx.base), { funLog: genCopyFunLog(ctx.copyErrors) })
 
     //check
     if (r.error) {
         return Promise.reject(r.error)
     }
 
-    return 'done: ' + tar
+    return 'done: ' + ctx.tar
 }
 
 
-async function zipFolder(v, ctx) {
-
-    //params
-    let src = get(v, 'src', null)
-    let tar = get(v, 'tar', null)
-    Object.assign(ctx, { src, tar }) //排錯行用本次讀得之值, 不另讀
-
-    //check
-    if (!isestr(src)) {
-        return Promise.reject('invalid src: must be a non-empty string')
-    }
-    if (!isestr(tar)) {
-        return Promise.reject('invalid tar: must be a non-empty string')
-    }
-
-    //pw, 於任何讀寫檔之前判定
-    let pw = getPw(ctx.pwSnap)
-    if (pw === null) {
-        return Promise.reject('invalid pw: must be a string')
-    }
-
-    //rep
-    src = rep(src, ctx.d)
-    tar = rep(tar, ctx.d)
-    Object.assign(ctx, { src, tar })
+async function zipFolder(ctx) {
 
     //srcReal, 交給依賴元件之來源: 來源為連結者取其所指處
-    let srcReal = getSrcReal(atBase(src, ctx.base), 'folder')
+    let srcReal = getSrcReal(atBase(ctx.src, ctx.base), 'folder')
     if (srcReal === '') {
-        return Promise.reject('invalid src: must be an existing folder')
+        return Promise.reject(getMsgNoSrc('folder'))
     }
 
     //level, 0~9之整數(0為僅儲存), 其餘(含讀取拋錯)取預設1
-    let level = readKey(v, 'level').v
+    let level = readKey(ctx.v, 'level').v
     level = iseint(level, { min: 0, max: 9 }) ? Number(level) : 1
 
     //opt
     let opt = {
         level,
-        pw,
+        pw: getPw(ctx.pwSnap),
     }
 
     //zipFolder
-    let r = await m7z.zipFolder(srcReal, atBase(tar, ctx.base), opt)
+    let r = await m7z.zipFolder(srcReal, atBase(ctx.tar, ctx.base), opt)
+
+    //toMade, 登記實際產出之檔(w-zip會補副檔名或去除檔名尾端之字元, 與所給之目標不一定相同)
+    ctx.mades.push(toMade(r.fpTar))
 
     //ck7z
     r = ck7z(r, ctx)
@@ -646,11 +526,11 @@ async function readSetting(fpSetting) {
 /**
  * 檔案或資料夾備份
  *
- * 執行前先檢查全部步驟，任一不合即以固定訊息reject且一步都不執行：設定不是非空陣列(直接傳入與設定檔同)，步驟不是一般物件('invalid step: must be a plain object')，func不認得或未給('invalid func')，或步驟含該步驟未宣告之鍵('invalid key of step'，各步驟可用之鍵見README〈各步驟可用之鍵〉)。給了logFd者(不論寫在第幾步)，錯誤日誌寫明不合者為第幾步(stepNo，自1起)與未宣告之鍵名(keys)，不含該鍵之值(src與tar本身即未宣告之鍵者記為***)
+ * 執行前先檢查全部步驟，任一不合即以固定訊息reject且一步都不執行：設定不是非空陣列(直接傳入與設定檔同)，步驟不是一般物件('invalid step: must be a plain object')，func不認得或未給('invalid func')，步驟含該步驟未宣告之鍵('invalid key of step'，各步驟可用之鍵見README〈各步驟可用之鍵〉)，或步驟之參數中只看參數即知無效者(必給之鍵漏給、型別不符、dayLimit、format、pw無效、tar之寫法不被接受等，訊息見README〈錯誤訊息〉)。來源是否存在等須看檔案系統者，於執行到該步驟時才判定。給了logFd者(不論寫在第幾步)，錯誤日誌寫明不合者為第幾步(stepNo，自1起)與未宣告之鍵名(keys)，不含該鍵之值(src與tar本身即未宣告之鍵者記為***)
  *
  * 直接傳入之設定於呼叫當下讀取一次，呼叫後才改動者不影響該次執行；相對路徑以呼叫當下之工作目錄為起點
  *
- * 各步驟之src與tar(含keepFiles步驟之src)內之{today}與{yesterday}置換為當日與前一日之YYYYMMDD，其後可直接接dayjs之格式(如{todayYYYY-MM-DD})；每一步驟於開始時取一次時間，同一步驟之src與tar為同一日，執行跨過午夜者前後步驟可能為不同日。keepFiles步驟不刪同一次執行先前之zipFile、zipFolder、copyFile步驟所產出之檔
+ * 各步驟之src與tar(含keepFiles步驟之src)內之{today}與{yesterday}置換為當日與前一日之YYYYMMDD，其後可直接接dayjs之格式(如{todayYYYY-MM-DD})；每一步驟於開始時取一次時間，同一步驟之src與tar為同一日，執行跨過午夜者前後步驟可能為不同日。keepFiles步驟不刪同一次執行先前之zipFile、zipFolder、copyFile步驟所產出之檔，以實際產出之檔為準(tar沒有副檔名而由7-Zip補為.7z，或tar為指向他檔之連結者亦然)
  *
  * 任一步驟失敗即reject，其後之步驟不執行，之前步驟之產出保留；7-Zip已結束而其輸出不含成功訊息者亦為失敗('7-Zip did not report success')，不會接著清理舊備份
  *
@@ -661,7 +541,7 @@ async function readSetting(fpSetting) {
  * 各步驟之src, keepFiles步驟之資料夾, 以及設定檔本身可為連結(符號連結, junction), 皆以其所指處執行; 回傳訊息與錯誤日誌之src仍為所給之路徑
  *
  * @class
- * @param {Array|String} inp 輸入設定陣列或設定檔(JSON5)路徑字串。zipFile與zipFolder步驟之pw為壓縮密碼字串，未給(undefined、null)或空字串為不加密，給了而非字串者該步驟失敗且不產生壓縮檔。keepFiles步驟之dayLimit為保留天數正整數，未給或無效者該步驟失敗且不刪除任何檔案，其src為磁碟根目錄或網路分享之根者亦同
+ * @param {Array|String} inp 輸入設定陣列或設定檔(JSON5)路徑字串。zipFile與zipFolder步驟之pw為壓縮密碼字串，未給(undefined、null)或空字串為不加密，給了而非字串者整次拒絕，一步都不執行。keepFiles步驟之dayLimit為保留天數正整數，未給或無效者整次拒絕，不刪除任何檔案；其src為磁碟根目錄或網路分享之根者亦同(經連結指到者於執行到該步驟時才失敗)
  * @returns {Promise} 回傳Promise，resolve回傳成功訊息陣列(含警告)，reject回傳固定錯誤訊息(不含路徑與輸入值)、帶code之Error(檔案系統錯誤)或7-Zip之輸出訊息(含路徑)
  * @example
  * import fs from 'fs'
@@ -776,7 +656,7 @@ async function WBackup(inp) {
             pws.push(snap.pw, ...listNested(snap.pw))
         })
 
-        //checkSteps, 執行前檢查全部步驟, 任一不合即整次拒絕, 一步都不執行: 略過不合者而續行時, 沒有產出新備份而其後之keepFiles照樣刪除舊備份
+        //checkSteps, 執行前檢查全部步驟之型別, func與鍵名
         let steps = checkSteps(s)
 
         //sets, 各設定步驟之快照(其餘步驟為null); 未宣告之鍵其值可能即密碼, 不論是否執行到該步驟皆入遮罩
@@ -786,7 +666,22 @@ async function WBackup(inp) {
             pws.push(...u.vals)
         }
 
-        let fails = steps.filter((t) => t.failed)
+        //runs, 執行用之各步驟: 步驟之鍵除func與pw(已於上方讀得)外各讀一次, 其後之檢查與執行皆用此快照
+        //chkParams, 執行前檢查各步驟之參數中只看參數即知不合者; 樣板以此時之日期置換後檢查
+        let d = dayjs()
+        let runs = steps.map((t, i) => {
+            if (t.failed) {
+                return t
+            }
+            if (sets[i] !== null) {
+                return { step: t.step, set: sets[i] }
+            }
+            let v = snapStep(t.v, stepKeys.get(t.func).filter((k) => !['func', 'pw'].includes(k)))
+            return { ...t, set: null, v, ...chkParams({ func: t.func, v }, snaps[i], { d, base }) }
+        })
+
+        //fails, 任一步驟不合即整次拒絕, 一步都不執行: 略過不合者而續行時, 或排在前面之keepFiles已執行而其後之步驟才失敗時, 沒有產出新備份而舊備份已被刪除
+        let fails = runs.filter((t) => t.failed)
         if (fails.length > 0) {
             okSets.forEach((u) => takeLog(u)) //設定步驟尚未執行, 此處只取日誌設定(不論在第幾步)供寫錯誤日誌, 不套用path7zexe
             each(steps, (t) => {
@@ -796,16 +691,8 @@ async function WBackup(inp) {
             return Promise.reject(fails[0].error)
         }
 
-        //runs, 執行用之各步驟; 步驟之鍵除func與pw(已於上方讀得)外各讀一次
-        let runs = steps.map((t, i) => {
-            if (sets[i] !== null) {
-                return { step: t.step, set: sets[i] }
-            }
-            return { step: t.step, set: null, func: t.func, v: snapStep(t.v, stepKeys.get(t.func).filter((k) => !['func', 'pw'].includes(k))) }
-        })
-
         let msg = []
-        let fpsMade = [] //本次執行所產出之檔之絕對路徑, 其後之清理不刪
+        let mades = [] //本次執行所產出之檔(toMade), 其後之清理不刪
 
         //warn, 不中止備份而須使人知悉之設定問題: 固定訊息(不含路徑與輸入值)加入回傳之msg, 並記排錯行供錯誤日誌查看
         //  keys為settings物件內未宣告之鍵名, 只有該項警告給之
@@ -821,7 +708,7 @@ async function WBackup(inp) {
             await pmSeries(runs, async ({ step, set, func, v }, i) => {
 
                 //ctx, d為本步驟開始之時刻, 供其全部日期樣板與清理之今日共用
-                ctx = { v, step, pwSnap: snaps[i], base, d: dayjs() }
+                ctx = { v, step, pwSnap: snaps[i], base, d: dayjs(), mades }
 
                 //settings
                 if (set !== null) {
@@ -851,46 +738,38 @@ async function WBackup(inp) {
                     return
                 }
 
-                //func, 已於執行前檢查
+                //src, tar, 排錯行用置換後之值; keepFiles沒有tar
+                ctx.src = rep(v.src, ctx.d)
+                if (func !== 'keepFiles') {
+                    ctx.tar = rep(v.tar, ctx.d)
+                }
+
+                //func, 與其參數皆已於執行前檢查
                 if (func === 'unzip') {
-                    r = await unzip(v, ctx)
+                    r = await unzip(ctx)
                 }
                 else if (func === 'zipFile') {
-                    r = await zipFile(v, ctx)
+                    r = await zipFile(ctx)
                 }
                 else if (func === 'zipFolder') {
-                    r = await zipFolder(v, ctx)
+                    r = await zipFolder(ctx)
                 }
                 else if (func === 'keepFiles') {
                     // r = await keepFiles(v)
-                    let fdSrc = get(v, 'src', null)
-                    if (isestr(fdSrc)) {
-                        fdSrc = rep(fdSrc, ctx.d) //非字串者由keepFilesCore以固定訊息拒絕
-                    }
-                    ctx.src = fdSrc
                     if (readKey(v, 'fileType').s !== 'absent') {
                         warn('warning: keepFiles does not filter by fileType') //照副檔名以外之條件清理, 於清理前告知
                     }
-                    let dayLimit = readKey(v, 'dayLimit').v //不可讀者為undefined, 由keepFilesCore以固定訊息拒絕
-                    let opt = {
-                        get format() { //延後至keepFilesCore讀取: 讀取拋錯者由其以固定訊息拒絕, 不當成未給
-                            return get(v, 'format', null)
-                        },
-                    }
                     ctx.deleteErrors = []
-                    r = await keepFilesCore(fdSrc, dayLimit, opt, { base, today: ctx.d.format('YYYY-MM-DD'), fpsMade, deleteErrors: ctx.deleteErrors })
+                    r = await keepFilesCore(...getKeepArgs(v, ctx.d), { base, today: ctx.d.format('YYYY-MM-DD'), mades, deleteErrors: ctx.deleteErrors })
                 }
                 else if (func === 'copyFile') {
-                    r = await copyFile(v, ctx)
+                    r = await copyFile(ctx)
                 }
                 else if (func === 'copyFolder') {
-                    r = await copyFolder(v, ctx)
+                    r = await copyFolder(ctx)
                 }
                 else {
                     return Promise.reject('invalid func') //stepKeys已列而此處未接者, 不得當成已執行
-                }
-                if (['zipFile', 'zipFolder', 'copyFile'].includes(func)) {
-                    fpsMade.push(path.resolve(atBase(ctx.tar, base)))
                 }
                 msg.push(`${func} ${r}`)
             })
@@ -1017,7 +896,7 @@ export default WBackup
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Tue Dec 29 2026 19:49:09 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Wed Dec 30 2026 12:47:35 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>

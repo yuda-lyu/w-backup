@@ -9,7 +9,7 @@ import fsIsFile from 'wsemi/src/fsIsFile.mjs'
 import fsCreateFolder from 'wsemi/src/fsCreateFolder.mjs'
 // import mZip from 'w-zip/src/mZip.mjs'
 import m7z from 'w-zip/src/m7z.mjs'
-import { keepFilesCore, getMainName } from './keepFiles.mjs'
+import { keepFilesCore, getMainName, toMade } from './keepFiles.mjs'
 import chk7z from './chk7z.mjs'
 import getSrcReal from './getSrcReal.mjs'
 import isRootFolder from './isRootFolder.mjs'
@@ -123,6 +123,9 @@ let backupFolder = async(fdSrc, fdTar, opt = {}) => {
         return Promise.reject(err7z)
     }
 
+    //made, 本次產出之檔, 清理時不刪; 須於此時登記
+    let made = toMade(rZip.fpTar)
+
     //funParseFileName, 有前綴pre時僅認以pre起首者, 取其後之字串為日期; 不以pre起首者回傳''使其不被清理
     let funParseFileName = (fn) => {
         fn = getMainName(fn)
@@ -134,7 +137,7 @@ let backupFolder = async(fdSrc, fdTar, opt = {}) => {
 
     //keepFilesCore, 清理之資料夾即fdTar, 不由壓縮檔路徑反推; 發生錯誤儲存不報錯
     let rKeep = null
-    await keepFilesCore(fdTar, dayLimit, { format: fmt, funParseFileName }, { base, today: d.format('YYYY-MM-DD'), nameNew: fnTar })
+    await keepFilesCore(fdTar, dayLimit, { format: fmt, funParseFileName }, { base, today: d.format('YYYY-MM-DD'), mades: [made] })
         .then((res) => {
             rKeep = res
         })

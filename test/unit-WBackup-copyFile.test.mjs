@@ -114,10 +114,9 @@ describe('unit-WBackup-copyFile', function() {
     it('Y05 來源以分隔字元結尾而所指為檔案: 拒絕, 不建立目標', async function() {
         let o = mk('y05')
         let tar = path.join(o.fd, 'b.txt')
-        //Windows之狀態查詢接受結尾之分隔字元而判為檔案, 由fsCopyFile拒絕; 他平台查無此檔
-        let msg = process.platform === 'win32' ? 'invalid fpSrc: must be a file path' : 'invalid src: must be an existing file'
+        //執行前即依寫法拒絕(R17), 各平台同一訊息
         for (let src of [`${o.src}/`, ...(process.platform === 'win32' ? [`${o.src}\\`] : [])]) {
-            assert.deepStrictEqual(await copy(src, tar), { ok: false, value: msg })
+            assert.deepStrictEqual(await copy(src, tar), { ok: false, value: 'invalid fpSrc: must be a file path' })
         }
         assert.ok(!fs.existsSync(tar))
     })

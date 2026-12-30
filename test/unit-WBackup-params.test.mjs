@@ -46,7 +46,7 @@ describe('unit-WBackup-params', function() {
         calls = []
         let stub = async(src, tar, opt) => {
             calls.push({ src, tar, opt })
-            return { state: 'finish: ' + tar, msg7z: 'Everything is Ok' }
+            return { state: 'finish: ' + tar, msg7z: 'Everything is Ok', fpTar: path.resolve(tar) }
         }
         m7z.zipFile = stub
         m7z.zipFolder = stub

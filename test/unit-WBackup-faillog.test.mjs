@@ -390,8 +390,8 @@ describe('unit-WBackup-faillog', function() {
             { func: 'zipFile', src: o.fpSrc, tar: path.join(o.fdTar, 'b.7z'), pw: pw2 },
             { func: 'copyFile', src: o.fpSrc, tar },
         ]), 'utf8')
-        let r = await with7z('zipFolder', async() => ({ state: 'finish: a', msg7z: 'Everything is Ok' }), () => {
-            return with7z('zipFile', async() => ({ state: 'finish: b', msg7z: 'Everything is Ok' }), () => run(fpSetting))
+        let r = await with7z('zipFolder', async(src, tar) => ({ state: 'finish: a', msg7z: 'Everything is Ok', fpTar: path.resolve(tar) }), () => {
+            return with7z('zipFile', async(src, tar) => ({ state: 'finish: b', msg7z: 'Everything is Ok', fpTar: path.resolve(tar) }), () => run(fpSetting))
         })
         assert.strictEqual(r.value.message, `operation failed (code ${code})`)
         let c = readLog(logFd, 'f11')
@@ -450,7 +450,7 @@ describe('unit-WBackup-faillog', function() {
         let code = codeUnderFile(o.fpSrc)
         for (let [i, pw] of ['"', 'e', ' ', '\\', 'step'].entries()) {
             let logFd = path.join(o.fd, `log${i}`)
-            let r = await with7z('zipFolder', async() => ({ state: 'finish: a', msg7z: 'Everything is Ok' }), () => run([
+            let r = await with7z('zipFolder', async(src, tar) => ({ state: 'finish: a', msg7z: 'Everything is Ok', fpTar: path.resolve(tar) }), () => run([
                 { settings: { logFd } },
                 { func: 'zipFolder', src: o.fdSrc, tar: path.join(o.fdTar, `a${i}.7z`), pw },
                 { func: 'copyFile', src: o.fpSrc, tar },
@@ -608,7 +608,7 @@ describe('unit-WBackup-faillog', function() {
         let used = null
         let r = await with7z('zipFile', async(src, fp, opt) => {
             used = opt.pw
-            return { state: 'finish: x', msg7z: 'Everything is Ok' }
+            return { state: 'finish: x', msg7z: 'Everything is Ok', fpTar: path.resolve(fp) }
         }, () => run([mkStep('zipFile', { src: o.fpSrc, tar, pw: '' })]))
         assert.strictEqual(r.ok, true)
         assert.strictEqual(used, '', '壓縮用之pw即第1次讀得者')
@@ -689,7 +689,7 @@ describe('unit-WBackup-faillog', function() {
         let o = mk('f21')
         let logFd = path.join(o.fd, 'log')
         //成功日誌之內容含finish at, 密碼取同字串
-        let r = await with7z('zipFile', async() => ({ state: 'finish: x', msg7z: 'Everything is Ok' }), () => run([
+        let r = await with7z('zipFile', async(src, tar) => ({ state: 'finish: x', msg7z: 'Everything is Ok', fpTar: path.resolve(tar) }), () => run([
             { settings: { logFd, logWhenSuccess: true } },
             { func: 'zipFile', src: o.fpSrc, tar: path.join(o.fdTar, 'x.7z'), pw: 'finish' },
         ]))
@@ -767,7 +767,7 @@ describe('unit-WBackup-faillog', function() {
 
     it('F25 各步驟成功之訊息為步驟之結果(zipFolder等經await取得)', async function() {
         let o = mk('f25')
-        let ok = (c) => async() => ({ state: `finish: ${c}`, msg7z: 'Everything is Ok' })
+        let ok = (c) => async(src, tar) => ({ state: `finish: ${c}`, msg7z: 'Everything is Ok', fpTar: path.resolve(tar) })
         let r = await with7z('unzip', ok('u'), () => with7z('zipFile', ok('f'), () => with7z('zipFolder', ok('z'), () => run([
             { func: 'unzip', src: o.fpSrc, tar: path.join(o.fdTar, 'u') },
             { func: 'zipFile', src: o.fpSrc, tar: path.join(o.fdTar, 'f.7z') },
@@ -894,9 +894,10 @@ describe('unit-WBackup-faillog', function() {
         assert.strictEqual(lines.length, 2, lines.join('\n'))
         assert.deepStrictEqual(JSON.parse(lines[1]), { step: 'copyFile', src: o.none, tar: tarX, error: msgFile })
 
-        //固定訊息之失敗(目標在來源之內者為帶code之Error, 訊息原樣; 來源不存在者為字串): wsemi不交診斷, 無copyErrors
+        //固定訊息之失敗(目標為來源之上層者為帶code之Error, 訊息原樣; 來源不存在者為字串): wsemi不交診斷, 無copyErrors
+        //  目標在來源之內者於執行前即拒絕, 不經此路徑(unit-WBackup-precheck之PC01)
         for (let [key, src, tar, msg, code] of [
-            ['overlap', o.fdSrc, path.join(o.fdSrc, 'inner'), 'invalid fpTar: must not be the same as, inside, or contain fpSrc', 'EINVAL'],
+            ['overlap', o.fdSrc, path.dirname(o.fdSrc), 'invalid fpTar: must not be the same as, inside, or contain fpSrc', 'EINVAL'],
             ['nofolder', o.none, path.join(o.fdTar, 'n'), msgFolder, ''],
         ]) {
             let { r, logFd } = await runStep(o, key, { func: 'copyFolder', src, tar })

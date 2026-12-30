@@ -111,9 +111,9 @@ describe('unit-WBackup-template', function() {
         //每次取現在即前進1小時: src與tar各自取時者, 其小時不同
         let ts = Array.from({ length: 200 }, (_, i) => new Date(2026, 11, 9, 0, 0, 0).getTime() + i * 3600000)
         for (let func of ['unzip', 'copyFile', 'zipFile', 'copyFolder', 'zipFolder']) {
-            let d = await withTicks(ts, () => diagOf({ func, src: 's-{todayYYYYMMDDHH}-{yesterdayHH}', tar: 's-{todayYYYYMMDDHH}-{yesterdayHH}' }))
+            let d = await withTicks(ts, () => diagOf({ func, src: 's-{todayYYYYMMDDHH}-{yesterdayHH}', tar: 't-{todayYYYYMMDDHH}-{yesterdayHH}' }))
             assert.match(d.src, /^s-\d{10}-\d{2}$/, func)
-            assert.equal(d.src, d.tar, func)
+            assert.equal(d.src.replace('s', 't'), d.tar, func)
         }
         let fp = path.join(fdTest, 'a.txt')
         fs.writeFileSync(fp, 'a', 'utf8')
@@ -146,7 +146,8 @@ describe('unit-WBackup-template', function() {
         for (let n of ['20261208.7z', '20261207.7z']) {
             fs.writeFileSync(path.join(fd, '20261209', n), n, 'utf8')
         }
-        let ts = [new Date(2026, 11, 9, 23, 59, 59, 999).getTime(), new Date(2026, 11, 10, 0, 0, 0, 1).getTime()]
+        let t1 = new Date(2026, 11, 9, 23, 59, 59, 999).getTime()
+        let ts = [t1, t1, new Date(2026, 11, 10, 0, 0, 0, 1).getTime()] //依序為執行前檢查, 步驟開始, 其後
         let r = await withTicks(ts, () => run([{ func: 'keepFiles', src: path.join(fd, '{today}'), dayLimit: 1 }]))
         assert.equal(r.ok, true, String(r.value))
         assert.deepEqual(fs.readdirSync(path.join(fd, '20261209')), ['20261208.7z'])
@@ -160,7 +161,7 @@ describe('unit-WBackup-template', function() {
         let stub = async(src, tar) => {
             fs.writeFileSync(tar, 'new', 'utf8')
             clock.t = t2
-            return { state: 'finish: ' + tar, msg7z: 'Everything is Ok' }
+            return { state: 'finish: ' + tar, msg7z: 'Everything is Ok', fpTar: path.resolve(tar) }
         }
         m7z.zipFile = stub
         m7z.zipFolder = stub

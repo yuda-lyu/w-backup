@@ -125,7 +125,8 @@ console.log(msg)
 - 鍵名大小寫須相同,出現表列以外之鍵即以`invalid key of step`失敗,不論其值(含`null`,`undefined`).例如把`pw`寫成`password`,或在`unzip`步驟給`pw`.設定檔內要寫說明者,用JSON5之註解(`//`,`/* */`),不加自訂之鍵.
 - 給了`settings`(非`null`,`undefined`)者為設定步驟,不得同時給`func`;設定與備份須分成兩個步驟.
 - 訊息不指出是第幾步;給了`logFd`者(設定步驟寫在第幾步皆可),錯誤日誌寫明是第幾步與哪個鍵,見〈錯誤日誌〉.
-- 執行前只檢查上列各項.`src`不存在,`dayLimit`或`pw`無效等仍於執行到該步驟時才失敗,其後之步驟不執行,之前步驟之產出保留.
+- 各步驟之參數中只看參數即知無效者,同樣於執行前檢查:`src`,`tar`未給或不是非空字串,`dayLimit`,`format`,`pw`無效,`tar`之寫法不被接受(例如`copyFile`之`tar`以分隔字元結尾)等.訊息見〈錯誤訊息〉,與執行時者相同.
+- 須看檔案系統才知者,於執行到該步驟時才判定:`src`不存在或種類不符(可由前一步驟產生),`tar`為既有資料夾,`src`與`tar`經連結重疊,7-Zip執行失敗等.失敗時其後之步驟不執行,之前步驟之產出保留.
 - `settings`物件內可用之鍵:`logFd`,`logWhenSuccess`,`logWhenError`,`path7zexe`.出現其他鍵(例如把`logFd`寫成`logfd`)者該鍵不生效,備份照常執行並加入警告,見〈警告〉.
 - 直接傳入之設定陣列,其全部步驟於呼叫當下讀取一次;呼叫後才改動陣列或步驟之內容者,不影響該次執行.
 
@@ -133,7 +134,7 @@ console.log(msg)
 
 - 各步驟之`src`與`tar`(含`keepFiles`之`src`)內,`{today}`置換為當日,`{yesterday}`置換為前一日,格式為`YYYYMMDD`;其後直接接dayjs之格式者依該格式,例如`{todayYYYY-MM-DD}`.`settings`內之路徑不置換.
 - 樣板內不得再含大括號.未閉合者(例如只寫`{today`)原樣保留.
-- 每一步驟於開始時取一次時間,其`src`與`tar`必為同一日.各步驟分別取:整次執行跨過午夜者,前後步驟之`{today}`為不同日,`keepFiles`亦以該步驟開始之日計算天數.同一次執行先前之`zipFile`、`zipFolder`、`copyFile`步驟所產出之檔,其後之`keepFiles`不刪(不論其日期);例如以`{yesterday}`命名之壓縮於午夜前開始,其後`dayLimit: 1`之清理於午夜後才開始,該壓縮檔仍保留.複製資料夾與解壓縮所產出者不在此限,仍依檔名之日期清理.
+- 每一步驟於開始時取一次時間,其`src`與`tar`必為同一日.各步驟分別取:整次執行跨過午夜者,前後步驟之`{today}`為不同日,`keepFiles`亦以該步驟開始之日計算天數.同一次執行先前之`zipFile`、`zipFolder`、`copyFile`步驟所產出之檔,其後之`keepFiles`不刪(不論其日期),以實際產出之檔為準:`tar`沒有副檔名而由7-Zip補為`.7z`,Windows上`tar`以句點或空白結尾而被去除,`copyFile`之`tar`為指向他檔之連結者,不刪的是磁碟上實際寫出之檔;他資料夾內之同名檔仍依日期清理.例如以`{yesterday}`命名之壓縮於午夜前開始,其後`dayLimit: 1`之清理於午夜後才開始,該壓縮檔仍保留.複製資料夾與解壓縮所產出者不在此限,仍依檔名之日期清理.
 - 相對路徑(含`settings`內者)以呼叫當下之工作目錄為起點,執行中改變工作目錄者不影響.Windows上只寫磁碟代號者(例如`D:`)為該磁碟之目前目錄,不是其根目錄.
 
 ### 清理規則(`keepFiles`)
@@ -154,7 +155,7 @@ console.log(msg)
 ### 其他參數
 
 - `level`(`zipFile`,`zipFolder`):0至9之整數,0為僅儲存不壓縮,預設1;其餘值取預設.
-- `pw`(`zipFile`,`zipFolder`):壓縮密碼字串.未給(`undefined`,`null`)或空字串為不加密;給了而非字串(數字,布林,物件,陣列等)者該步驟以`invalid pw: must be a string`失敗,不產生壓縮檔,其後之步驟不執行,之前步驟之產出保留.設定檔內之數字密碼須加引號,例如`pw: '123456'`.
+- `pw`(`zipFile`,`zipFolder`):壓縮密碼字串.未給(`undefined`,`null`)或空字串為不加密;給了而非字串(數字,布林,物件,陣列等)者以`invalid pw: must be a string`整次拒絕,一步都不執行.設定檔內之數字密碼須加引號,例如`pw: '123456'`.
 - `settings`之`logFd`,`logWhenSuccess`,`logWhenError`只作用於本次呼叫.日誌寫入失敗只印出`output <類別> failed: ...`,不影響回傳之結果.
 - `tar`之上層資料夾不存在時,`copyFile`,`copyFolder`,`zipFile`,`zipFolder`,`unzip`皆會建立.
 - `copyFile`之`tar`為指向檔案之符號連結者,寫入其所指之檔案(覆寫其內容),連結本身不變.
@@ -188,16 +189,18 @@ console.log(msg)
 - `invalid dayLimit: must be a positive integer`,`invalid format: ...`,`invalid opt.format: must be a readable string`:`keepFiles`步驟之參數無效.
 - `invalid src: must not be a root folder`,`invalid fdTar: must not be a root folder`:`keepFiles`之`src`,`backupFolder`之`fdTar`為磁碟根目錄或網路分享之根(含經連結指到者).
 - `7-Zip did not report success`:7-Zip已結束而輸出不含成功訊息,視為未完成;其後之步驟不執行,`backupFolder`不清理.已寫出之壓縮檔不刪除,`backupFolder`於同一日再執行時視為已存在而回`skip`,須先查看該檔是否完好.其輸出原文見錯誤日誌之`msg7z`.輸出含成功訊息而另有警告者視為完成.
-- `invalid fpTar: must be a file path`,`invalid fpTar: must not contain a NUL character`,`invalid fpSrc: must be a file path`:`copyFile`之`tar`或`src`指不出檔名(以分隔字元結尾,`tar`末段為`.`或`..`)或含NUL字元.
+- `invalid fpTar: must be a file path`,`invalid fpTar: must not contain a NUL character`,`invalid fpSrc: must be a file path`:`copyFile`之`tar`或`src`指不出檔名(以分隔字元結尾,或末段為`.`或`..`)或`tar`含NUL字元.
 - `input is not a string for path of json file or not an array for settings`:輸入不是非空字串,也不是非空陣列(空字串屬此);設定檔之內容不是非空陣列者同.
 - `input path is not file`:輸入為非空字串(含只有空白者)而所指不是既有檔案.
-- `invalid step: must be a plain object`,`invalid func`,`invalid key of step`:執行前檢查不合,一步都未執行,見〈各步驟可用之鍵〉.
+- `invalid step: must be a plain object`,`invalid func`,`invalid key of step`:執行前檢查不合,一步都未執行,見〈各步驟可用之鍵〉.步驟之參數無效者亦於執行前拒絕,訊息為本節所列該參數之訊息.
 - `invalid fpSrc: must not contain a link`,`invalid fpTar: must not be the same as, inside, or contain fpSrc`:`copyFolder`之來源內有連結,或`tar`與來源重疊;為帶`code`屬性(`EINVAL`)之`Error`.
 - `invalid fpTar: must not contain a name that is reserved on Windows or ends with a dot or space`:Windows上`copyFile`,`copyFolder`之`tar`有任一層名稱以點或空白結尾,或為不含副檔名之保留名(如`nul`,`com1`;`con.txt`可用).
 - `operation failed (code 錯誤碼)`:檔案系統錯誤,例如`ENOENT`,`EACCES`;為帶`code`屬性之`Error`.
 - `failed to replace fpTar`等由`w-zip`產生之固定訊息:壓縮或解壓失敗;帶錯誤碼者改為上一項之形式.失敗而有暫存或原壓縮檔之備份清不掉時,`w-zip`於錯誤附上其絕對路徑,回傳值不含該路徑,只寫錯誤日誌;`backupFolder`沒有日誌,請於目標旁查名稱含`.wzip-tmp-`,`.wzip-old-`者.
 - `invalid inp: must be a valid JSON5 file (line 行, column 列)`:設定檔解析失敗.
 - `invalid pw: must be a string`:步驟之`pw`不是字串.
+- `invalid args[6]: must not contain a NUL character`:步驟之`pw`含NUL字元.
+- `unsafe fpTar`:`zipFile`,`zipFolder`,`unzip`之`tar`為根目錄,工作目錄或其上層,或為`src`本身或其上層.`invalid fpTar`:其`tar`含NUL字元.
 - `backupFolder`:`invalid fdSrc: must be an existing folder`,`invalid fdTar: must be a non-empty string`,`invalid fdTar: must not contain a NUL character`,`invalid opt: must be a readable object`,`invalid opt.pw: must be a string`,`invalid opt.dayLimit: must be a positive integer`,`invalid opt.pre: must be a string that makes a single file name (...)`,`invalid opt.format: must be a readable string`(讀取`format`即拋錯).
 - `failed to create fdTar`:`backupFolder`建立不了`fdTar`,為`Error`,帶`code`屬性(`fdTar`本身為既有檔案,或在檔案之下者為`ENOTDIR`;Windows上名稱不合者不帶);不壓縮.
 - `keepFiles(fdSrc, dayLimit, opt)`(以`w-backup/src/keepFiles.mjs`匯入)另有`invalid opt: must be a readable object`,`invalid opt.funParseFileName: must be a function`.`funParseFileName`須同步回傳字串,回傳其他值(含Promise)者該檔不刪,列於`invalid fnt[檔名]`.
@@ -208,7 +211,7 @@ console.log(msg)
 `logWhenError`(預設`true`)開啟且給了`logFd`時,失敗之呼叫寫`error-<時間>.log`:第一段為轉換前之原錯誤(格式化JSON),其後每個失敗步驟與每則警告依發生之次序各一行JSON,欄位為:
 
 - `step`:步驟名(`func`之值),設定步驟(含其警告)為`settings`.
-- `src`,`tar`:該步驟實際使用者(日期樣板置換後);步驟在置換前即失敗者為設定值;未給為`null`.
+- `src`,`tar`:該步驟實際使用者(日期樣板置換後);執行前檢查不合者為設定值;未給為`null`.
 - `error`:固定訊息,警告或7-Zip之輸出原文;系統錯誤為`{ code, message }`(原訊息含路徑).
 - `deleteErrors`:僅清理之刪除失敗者有,列各檔之完整路徑(資料夾為連結者為所指處之路徑),`code`與`message`.
 - `copyErrors`:僅`copyFile`,`copyFolder`之系統錯誤者有,列出錯處自來源起之相對路徑`rel`(以`/`串接;來源本身與`copyFile`為空字串;目標側為`tar`下之同一相對路徑),原錯誤之`code`與`message`(訊息內之路徑由依賴元件遮為`***`).
@@ -244,6 +247,39 @@ path/to/wb.exe path/to/setting.json
 離開碼(`node src/compile.js`相同):全部步驟完成為`0`,結果清單(含警告)印至stdout;呼叫失敗(執行前檢查不合,任一步驟失敗,或設定檔讀不到、解析失敗)為`1`,失敗訊息印至stderr,內容同函式庫回傳之訊息.未給設定檔路徑者亦為`1`,`invalid file path for settings`印至stderr.
 
 ## Breaking changes
+
+### The cleanup keeps the files that were actually made, and the parameters of every step are checked first
+Applies to the release after 1.0.123.
+
+- **A `keepFiles` step keeps the files that earlier steps of the same call actually made** (`zipFile`, `zipFolder`, `copyFile`). They are recognized by their location on the disk at the time they are made, not by the name given in `tar`:
+
+| Case | Before | After |
+| --- | --- | --- |
+| `tar` without an extension, such as `./backup/20200102`; 7-Zip writes `20200102.7z` | the new archive was deleted when its date was old, and the call resolved | kept |
+| Windows: the file name in `tar` ends with a dot or a space, which is removed when the archive is written | the same | kept |
+| `tar` of `copyFile` is a link to a file with another name in the folder that is cleaned up | the file that was just written was deleted | kept |
+| a file with the same name in another folder | cleaned up by its date | no change |
+
+- **The parameters of all steps are checked before anything runs**. **Before**: a step with an invalid parameter failed when it was reached, so a `keepFiles` step before it had already deleted old files. **After**: the call is rejected with the same message and **no step runs**. This applies to everything that can be known without looking at the disk:
+
+| Step | Parameter | Message |
+| --- | --- | --- |
+| all | `src` is missing or not a non-empty string | `invalid src: must be a non-empty string` |
+| all except `keepFiles` | `tar` is missing or not a non-empty string | `invalid tar: must be a non-empty string` |
+| all | `src` has a NUL character | `invalid src: must be an existing file` or `invalid src: must be an existing folder` |
+| `keepFiles` | `src` is the root of a drive or of a network share | `invalid src: must not be a root folder` |
+| `keepFiles` | `dayLimit` | `invalid dayLimit: must be a positive integer` |
+| `keepFiles` | `format` | `invalid format: ...` |
+| `zipFile`, `zipFolder` | `pw` is not a string, or has a NUL character | `invalid pw: must be a string`, `invalid args[6]: must not contain a NUL character` |
+| `copyFile` | `src` ends with a separator, or its last part is `.` or `..` | `invalid fpSrc: must be a file path` |
+| `copyFile`, `copyFolder` | `tar` is not a usable path; for `copyFolder` also the same path as `src` or a path inside it | `invalid fpTar: ...` |
+| `zipFile`, `zipFolder`, `unzip` | `tar` is a root folder, the working directory or a folder above it, or the same path as `src`; for `zipFile` and `zipFolder` also a folder above `src` | `unsafe fpTar` |
+| `zipFile`, `zipFolder`, `unzip` | `tar` has a NUL character, or a folder name that is not allowed on Windows | `invalid fpTar`, `failed to replace fpTar` |
+
+- **Still checked when the step is reached**, because an earlier step may change it: whether `src` exists, what is already at `tar`, and links. For a step that has both a missing `src` and an invalid parameter, the message is now that of the parameter.
+- **What to do**: nothing for settings that ran to the end before. If a step of a schedule has been failing for one of the reasons above, fix that step: the steps before it no longer run.
+- **Error log**: for these failures every invalid step has one line with `stepNo`, and `src` and `tar` are as written in the settings (date templates are not replaced).
+- **Executable**: `bin/wb.exe` must be rebuilt to get these changes.
 
 ### Cleanup keeps the new archive, 7-Zip must report success, and settings are read when the call is made
 Applies to the release after 1.0.122.

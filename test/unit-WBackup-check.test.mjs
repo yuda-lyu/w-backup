@@ -95,7 +95,7 @@ describe('unit-WBackup-check', function() {
                 calls.push(k)
                 fs.mkdirSync(path.dirname(tar), { recursive: true })
                 fs.writeFileSync(tar, 'out', 'utf8')
-                return { state: 'finish: ' + tar, msg7z: 'Everything is Ok' }
+                return { state: 'finish: ' + tar, msg7z: 'Everything is Ok', fpTar: path.resolve(tar) }
             }
         }
         m7z.setProg = () => {

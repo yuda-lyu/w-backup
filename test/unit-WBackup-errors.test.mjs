@@ -9,7 +9,7 @@ import withNow from './tools/withNow.mjs'
 
 
 //需求來源: 規則帳本 R13. 回傳之錯誤訊息為固定詞彙, 不帶路徑與輸入值; Node原生錯誤改'operation failed (code <碼>)'; 日誌保留原錯誤
-//皆不需7-Zip: 原生錯誤取w-zip建立目標上層資料夾失敗者, 7-Zip尚未啟動
+//除E17外皆不需7-Zip: 原生錯誤取w-zip建立目標上層資料夾失敗者, 7-Zip尚未啟動
 
 
 let fdRoot = path.resolve('.')
@@ -241,7 +241,7 @@ describe('unit-WBackup-errors', function() {
         }
         m7z.zipFolder = async(src, tar) => {
             fs.writeFileSync(tar, 'zipped', 'utf8')
-            return { state: 'finish: ' + tar, msg7z: 'Everything is Ok' }
+            return { state: 'finish: ' + tar, msg7z: 'Everything is Ok', fpTar: path.resolve(tar) }
         }
         //清單之項目順序隨列舉順序, 不比順序
         let items = (c) => c.split(', ').sort()
@@ -372,6 +372,53 @@ describe('unit-WBackup-errors', function() {
         let plain = new Error('failed to replace fpTar')
         for (let [i, r] of (await zipFail(o, plain)).entries()) {
             assert.ok(r.ok === false && r.value === plain, `[${i}] 原樣回傳`)
+        }
+    })
+
+    it('E17 真w-zip於7-Zip完成後失敗而暫存清不掉(就位被拒者有code, 產出不見者無code): 回傳之訊息與全部屬性(含leftovers, cause)皆不含路徑, 暫存之位置只寫錯誤日誌(無7-Zip則略過)', async function() {
+        if (!fs.existsSync('C:\\Program Files\\7-Zip\\7z.exe')) {
+            this.skip()
+        }
+        let isTmp = (p) => String(p).includes('.wzip-tmp-')
+        let deny = (k) => (p, ...a) => {
+            if (isTmp(p)) {
+                throw Object.assign(new Error(`EPERM: operation not permitted, ${k} '${p}'`), { code: 'EPERM', syscall: k, path: String(p) })
+            }
+            return real[k](p, ...a)
+        }
+        let real = {}
+        let ks = ['renameSync', 'rmSync', 'rmdirSync', 'unlinkSync', 'readdirSync']
+        ks.forEach((k) => {
+            real[k] = fs[k]
+        })
+        for (let [name, patch, message, code] of [
+            ['就位被拒', { renameSync: deny('renameSync') }, 'operation failed (code EPERM)', 'EPERM'],
+            ['產出不見', { readdirSync: (p, ...a) => (isTmp(p) ? [] : real.readdirSync(p, ...a)) }, 'invalid output count[0]', undefined],
+        ]) {
+            let o = mk('e17')
+            let logFd = path.join(o.fd, 'log')
+            let log = console.log
+            let rs = []
+            console.log = () => {}
+            Object.assign(fs, { rmSync: deny('rmSync'), rmdirSync: deny('rmdirSync'), unlinkSync: deny('unlinkSync') }, patch)
+            try {
+                rs.push(await settle(WBackup([{ settings: { logFd } }, { func: 'zipFile', src: o.fpSrc, tar: path.join(o.fd, 'z.7z') }])))
+                rs.push(await settle(backupFolder(o.fdSrc, o.fdTar)))
+            }
+            finally {
+                Object.assign(fs, real)
+                console.log = log
+            }
+            for (let [i, r] of rs.entries()) {
+                let label = `${name}[${i}]`
+                assert.ok(r.ok === false && r.value instanceof Error, label)
+                assert.strictEqual(r.value.message, message, label)
+                assert.deepStrictEqual(Object.getOwnPropertyNames(r.value).sort(), [...(code === undefined ? [] : ['code']), 'message', 'stack'], label)
+                assert.strictEqual(r.value.code, code, label)
+            }
+            let { leftovers } = JSON.parse(readLogs(logFd)[0].split('\n').slice(0, -1).join('\n')) //末行為排錯行
+            assert.strictEqual(leftovers.length, 1, name)
+            assert.ok(leftovers[0].startsWith(path.join(o.fd, '')) && isTmp(leftovers[0]) && fs.existsSync(leftovers[0]), `${name}: 前提, 暫存確實殘留而由w-zip附上位置`)
         }
     })
 

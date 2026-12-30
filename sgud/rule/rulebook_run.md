@@ -14,20 +14,23 @@
 - 判準:新增之清理入口須經 `keepFilesCore`;新增之路徑參數須於呼叫當下定位;測試根目錄之案一律以只記錄之替身(`test/tools/guardFs.mjs`)執行,不得真的列舉或刪除。
 - 盤點指令:
   - `git grep --untracked -nE "getPathParent|process\.cwd\(" -- src`,應只有 `src/atBase.mjs` 1 處(`getBase`)。
-  - `git grep --untracked -nE "atBase\([a-z]" -- src`,應 12 行:`atBase.mjs` 之定義 1、五個步驟之 `src` 與 `tar` 10、`path7zexe` 1。
-  - `git grep --untracked -nE "isRoot(Path|Folder)\([a-zA-Z]+\)\) \{" -- src`,應 4 行:`keepFiles.mjs` 2(寫法、實際路徑)、`backupFolder.mjs` 1、`isRootFolder.mjs` 1。
+  - `git grep --untracked -nE "atBase\([a-z]" -- src`,應 14 行:`atBase.mjs` 之定義 1、五個步驟之 `src` 與 `tar` 10、`path7zexe` 1、執行前檢查(`chkParams.mjs`)2。
+  - `git grep --untracked -nE "isRoot(Path|Folder)\(" -- src`,應 8 行:`isRootFolder.mjs` 4、`keepFiles.mjs` 2(寫法、實際路徑)、`backupFolder.mjs` 1、`chkParams.mjs` 1(壓縮與解壓之目標,R17)。
 - 測試:`test/unit-folder-target.test.mjs`(RT01～RT08;RT06 以 `test/tools/withPosix.mjs` 之替身呈現 POSIX)。
 
-### R19 日期樣板之置換與時刻
+### R19 日期樣板之置換與時刻;清理不刪本次執行所產出之檔
 
 - 規則:
-  - 置換只由 `rep(c, d)`(`src/WBackup.mjs`)以一次正規取代完成:`{today…}`、`{yesterday…}` 只去除開頭之 `today`、`yesterday`,其後為 dayjs 之格式,空者為 `YYYYMMDD`;樣板內不得再含大括號,未閉合者原樣保留。不得以「取代全部出現之字樣」或「先找開頭再找其後第一個 `}`」實作。
+  - 置換只由 `rep(c, d)`(`src/chkParams.mjs`)以一次正規取代完成:`{today…}`、`{yesterday…}` 只去除開頭之 `today`、`yesterday`,其後為 dayjs 之格式,空者為 `YYYYMMDD`;樣板內不得再含大括號,未閉合者原樣保留。不得以「取代全部出現之字樣」或「先找開頭再找其後第一個 `}`」實作。
   - 適用全部步驟之 `src`、`tar`(含 `keepFiles` 之 `src`);`settings` 內之路徑不置換。
   - 每一步驟於開始時取一次時刻(`ctx.d`),其全部樣板與清理之「今日」共用;`backupFolder` 於呼叫時取一次,檔名與清理共用。跨步驟各自取。
-  - `backupFolder` 之清理另以 `nameNew` 排除本次產出之檔名:`format` 之次序不同(如 `YYYYDDMM`)時,該檔名可能被解讀成逾期之日期。
-  - `WBackup` 之 `keepFiles` 步驟另以 `fpsMade` 排除同一次執行先前之 `zipFile`、`zipFolder`、`copyFile` 所產出之檔(主控裁定 2026-12-29):前後步驟跨過午夜時,前一步驟剛產出者可能已逾期。只比檔名與實際位置,位置取不到者不刪。`copyFolder`、`unzip` 之產出不列:複製整夾後依日期清理為正常用法。
-- 盤點指令:`git grep --untracked -nE "[^a-z]rep\(" -- src`,應 12 行(定義 1、五個步驟各 2、`keepFiles` 步驟 1);`git grep --untracked -nE "dayjs\(\)|ot\(\)" -- src`,應 4 行,其中 3 行為活碼(`WBackup.mjs` 之 `ctx`、`backupFolder.mjs` 之 `d`、`keepFiles.mjs` 之 `today` 預設),1 行在註解區之舊實作。
-- 測試:`test/unit-WBackup-template.test.mjs`(TP01～TP08)、`test/unit-backupFolder.test.mjs`(B12 跨午夜、B13 格式次序)。
+  - 本次執行所產出之檔不論其日期皆不刪(主控裁定 2026-12-29):前後步驟跨過午夜時,前一步驟剛產出者可能已逾期;`format` 之次序不同(如 `YYYYDDMM`)時,剛產出之檔名可能被解讀成逾期之日期。判定只有一種,即 `keepFilesCore` 之 `mades`(`genIsMade`),`WBackup` 與 `backupFolder` 共用:
+    - 登記實際產出之檔,不是設定所給之目標:`zipFile`、`zipFolder` 為 w-zip 結果之 `fpTar`(w-zip 會補 `.7z`,並於 Windows 去除檔名尾端之點與空白),`copyFile` 為寫入之目標(為連結者其所指之檔即產出)。
+    - 於產出之當下以 `toMade(檔)` 取得實際位置(`fsRealPath`)並保存,清理時不再重取:其後之步驟可能搬動或刪除該檔。
+    - 比實際位置,不先比檔名:同名而位置不同者照常依日期清理。登記之檔或列舉到之檔任一方取不到位置者退回比檔名(不分大小寫),相同即不刪,不同者照常清理;不得因一筆取不到而使整個資料夾都不清理。
+    - `copyFolder`、`unzip` 之產出不登記:複製整夾後依日期清理為正常用法。
+- 盤點指令:`git grep --untracked -nE "[^a-z]rep\(" -- src`,應 6 行(定義 1,執行時之 `src`、`tar` 各 1,執行前檢查與 `getKeepArgs` 3);`git grep --untracked -nE "dayjs\(\)|ot\(\)" -- src`,應 5 行,其中 4 行為活碼(`WBackup.mjs` 之執行前檢查與 `ctx`、`backupFolder.mjs` 之 `d`、`keepFiles.mjs` 之 `today` 預設),1 行在註解區之舊實作;`git grep --untracked -nE "toMade\(" -- src`,應 5 行:定義 1,登記站點全集 4(`copyFile`、`zipFile`、`zipFolder`、`backupFolder`),皆已套。
+- 測試:`test/unit-WBackup-made.test.mjs`(MK01～MK08;Z01 需本機 7-Zip,無則略過;MK03 之檔案符號連結於 Windows 需權限,建不出時略過,另有替身案 MK02)、`test/unit-WBackup-template.test.mjs`(TP01～TP08)、`test/unit-backupFolder.test.mjs`(B12 跨午夜、B13 格式次序)。
 
 ### R20 7-Zip 未回報成功者視為失敗,不執行其後之步驟
 
@@ -50,7 +53,7 @@
 
 - 規則(`src/WBackup.mjs` 之 `core`):
   - 直接傳入之設定,其全部步驟於呼叫返回前同步讀成快照:陣列之每一項、每一步驟之每一鍵、`settings` 之每一鍵各讀一次,其後使用端之改動不影響該次執行。`func`、`settings` 由 `checkSteps` 讀,`pw` 由 `snapPw` 讀,其餘由 `snapStep`、`snapSettings` 讀。
-  - 步驟之鍵讀取拋錯者不提前失敗:至執行該步驟時才拋出同一錯誤(之前步驟照常執行);`level`、`dayLimit`、`fileType`、`format` 讀取拋錯之處置見 R6、R8、R10。
+  - 步驟之鍵讀取拋錯者:`src`、`tar` 於執行前檢查以拋出之值整次拒絕,`pw`、`dayLimit`、`format` 以各自之固定訊息整次拒絕(R17),`level`、`fileType` 不拒絕(R8、R10)。
   - 根節點以 `isSteps`(`Array.isArray` 且長度大於 0)判定,不以型別名稱判定:帶 `Symbol.toStringTag` 之一般物件可冒充陣列。
 - 判準:執行階段不得再讀使用端所傳入之物件;新增之鍵只要列入 `stepKeys`(R17)即由 `snapStep` 納入。
 - 盤點指令:`git grep --untracked -nE "isarr1|isearr|isarr\(" -- src`,應 0 處;`git grep --untracked -nE "snap(Step|Settings|Pw)\(" -- src`,應 6 行(定義與呼叫各 3)。

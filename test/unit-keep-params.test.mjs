@@ -119,7 +119,7 @@ describe('unit-keep-params', function() {
         m7z.zipFolder = async(src, tar, opt) => {
             calls.push({ src, tar, opt })
             fs.writeFileSync(tar, 'zipped', 'utf8')
-            return { state: 'finish: ' + tar, msg7z: 'Everything is Ok' }
+            return { state: 'finish: ' + tar, msg7z: 'Everything is Ok', fpTar: path.resolve(tar) }
         }
     })
 
