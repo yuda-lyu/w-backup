@@ -28,3 +28,7 @@
 | 2026-12-30 | 自有套件 | wsemi `fsCopyFile`、`fsCopyFolder` | #22 兩者之字面檢查(NUL、尾端分隔字元、Windows 名稱)沒有單獨之公開函數,使用端要先檢查而不複製者,須以一律拋出之 `opt.fs` 替身呼叫。建議公開檢查函數,或於 JSDoc 載明「字面檢查先於任何 `fs` 呼叫」為保證 | `src/chkParams.mjs` 之 `fsStop`、`chkCopy`(wsemi 1.9.131) |
 | 2026-12-30 | 處置 | #20～#22 | 主控裁定:#20、#21 併為 w-zip 下一輪(公開只看寫法之目標檢查;`opt.pw` 含 NUL 者先行拒絕),發布後本套件刪去 `chkTarZip` 並改 `pw` 之訊息(在此之前維持 `invalid args[6]: …`);#22 採「於 JSDoc 保證字面檢查先於任何 `fs` 呼叫」,併 wsemi 下一輪,不另增函數 | 主控 2026-12-30 驗收 |
 | 2026-12-31 | 處置 | #20、#21 | 完成:w-zip 1.0.126 提供 `m7z.checkTarget`,且密碼含 NUL 者於任何讀寫之前以 `invalid opt.pw: must not contain a NUL character` 拒絕;本套件之 `chkTarZip` 改以前者判定,`pw` 之訊息同步更改 | `src/chkParams.mjs` |
+| 2027-01-01 | 處置 | #18 | 部分改用:wsemi 已提供 `fsIsRoot`,本套件清理前之判定(`isRootFolder`)改用之,並因此多認掛載於資料夾之磁碟區;執行前檢查只看寫法、不得觸及檔案系統(分享不連線),`isRootPath` 保留 | `src/isRootFolder.mjs`;`test/unit-folder-target.test.mjs` RT14、RT15 |
+| 2027-01-01 | 自有套件 | wsemi `fsIsRoot` | #23 ①沒有「只看寫法、不觸及檔案系統」之選項,執行前檢查或測試替身環境無從使用;②裝置命名空間之寫法(`\\?\BootPartition\`、`\\?\HarddiskVolume3\`、`\\.\<裝置>\`)一律回 `false`,其中指向磁碟區根者會被當成不是根。建議增加只看寫法之選項(或另一函數),並把 ② 列為是,或於 JSDoc 載明。本套件兩者皆以 `isRootPath` 補足 | wsemi 1.9.136 唯讀實測;本套件 `src/isRootFolder.mjs` 之註解 |
+| 2027-01-01 | 自有套件 | wsemi `fsReadJson` | #24 本套件之設定檔為 JSON5,讀檔後須自行處理不存在、讀取失敗與解析失敗;`fsReadJson` 無自訂解析函數之選項,故未能改用。建議提供如 `opt.parse` 之選項(已有通報者併案) | wsemi 1.9.136 `src/fsReadJson.mjs`;本套件 `src/WBackup.mjs` 讀設定檔一段 |
+| 2027-01-02 | 處置 | wsemi | 承接 #23、#24:採納,排入 wsemi 下一版(只看寫法之選項、指向磁碟區根之裝置寫法、`fsReadJson` 之自給解析函數).清理對象為掛載於資料夾之磁碟區、bind 掛載之 `/` 者拒絕:同意,方向為少刪 | 主控裁定 |

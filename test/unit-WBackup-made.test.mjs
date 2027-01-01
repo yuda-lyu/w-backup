@@ -3,6 +3,7 @@ import path from 'path'
 import assert from 'assert/strict'
 import m7z from 'w-zip/src/m7z.mjs'
 import WBackup from '../src/WBackup.mjs'
+import { keepFilesCore, toMade } from '../src/keepFiles.mjs'
 import { mkFileLink, rmTree } from './tools/linkTools.mjs'
 
 
@@ -234,6 +235,21 @@ describe('unit-WBackup-made', function() {
         ])
         assert.equal(r.ok, true, String(r.value))
         assert.deepEqual(o.ls(), ['20190103.txt'])
+    })
+
+    it('MK10 位置取不到而比檔名者: 逐字元不分大小寫, 含整串轉小寫時依位置而異之希臘字母Σ; 不同名者照刪', async function() {
+        for (let [made, name] of [['ΑΣ_20200101.7z', 'ασ_20200101.7z'], ['ασ_20200101.7z', 'ΑΣ_20200101.7z'], ['ΑΣ_20200101.7Z', 'ασ_20200101.7z']]) {
+            let o = mk()
+            o.put(name)
+            o.put('ασ_20200102.7z')
+            let fpMade = path.join(o.fd, 'other', made)
+            noReal((p) => p === fpMade)
+            let mades = [toMade(fpMade)]
+            Object.assign(fs, realFs)
+            assert.equal(mades[0].real, null, '前提: 取不到實際位置')
+            await keepFilesCore(o.fdKeep, 30, { funParseFileName: (n) => n.slice(3, 11) }, { today: '2026-12-09', mades }).catch(() => {}) //mk所備之2檔主名不合, 列於拒絕之訊息
+            assert.deepEqual(o.ls().filter((n) => n.includes('_')), [name], `${made} ${name}`)
+        }
     })
 
     it('Z01 真7-Zip:目標沒有副檔名, 以句點或空白結尾(後二者僅Windows): 產出之檔不刪, 其他逾期者照刪(無7-Zip則略過)', async function() {

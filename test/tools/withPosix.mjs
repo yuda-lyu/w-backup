@@ -6,8 +6,17 @@ import path from 'path'
 //  fds為既有之資料夾, fps為既有之檔案(皆為絕對路徑); 不在清單內者為不存在; links為連結之對照{ 連結: 所指之絕對路徑 }, 路徑逐段換算, 遇'..'為前一段所指處之上層
 //  回傳{ value, listed, removed, made }: 依序為fn之結果, 列舉過之資料夾, 被刪除之檔案, 建立之資料夾
 //  清單以外之fs同步函數一律拋錯, 以免有漏接者觸及磁碟
-async function withPosix(fds, fps, fn, links = {}) {
+//  各項目之檔案識別(ino)互異, 同真實之檔案系統; binds為掛載之對照{ 資料夾: 掛載於其上之資料夾 }, 前者之實際位置不變而檔案識別同後者(bind掛載)
+async function withPosix(fds, fps, fn, links = {}, binds = {}) {
     let kinds = new Map([['/', 'd'], ...fds.map((p) => [p, 'd']), ...fps.map((p) => [p, 'f']), ...Object.keys(links).map((p) => [p, 'l'])])
+    let inos = new Map()
+    let inoOf = (p) => {
+        let k = binds[p] ?? p
+        if (!inos.has(k)) {
+            inos.set(k, inos.size + 1)
+        }
+        return inos.get(k)
+    }
     let listed = []
     let removed = []
     let made = []
@@ -57,7 +66,7 @@ async function withPosix(fds, fps, fn, links = {}) {
         if (opt && opt.throwIfNoEntry === false && !has(p, follow)) {
             return undefined
         }
-        return { ...ent(path.posix.basename(norm(p, follow)), kindOf(p, follow), ''), dev: 1, ino: 1, nlink: 1, size: 1 }
+        return { ...ent(path.posix.basename(norm(p, follow)), kindOf(p, follow), ''), dev: 1, ino: inoOf(norm(p, follow)), nlink: 1, size: 1 }
     }
     let realpath = (p) => {
         kindOf(p)

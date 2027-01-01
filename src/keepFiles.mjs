@@ -8,6 +8,8 @@ import isday from 'wsemi/src/isday.mjs'
 import isestr from 'wsemi/src/isestr.mjs'
 import iseint from 'wsemi/src/iseint.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
+import foldFileName from 'wsemi/src/foldFileName.mjs'
+import pm2resolve from 'wsemi/src/pm2resolve.mjs'
 import getOptReader from 'wsemi/src/getOptReader.mjs'
 import fsGetFilesInFolder from 'wsemi/src/fsGetFilesInFolder.mjs'
 import fsRealPath from 'wsemi/src/fsRealPath.mjs'
@@ -32,17 +34,11 @@ export function getMainName(name) {
 }
 
 
-//acceptPromise, funParseFileName須同步回傳字串; 誤給非同步函數者, 其Promise無人接住而拒絕時會使宿主行程結束, 故標記為已處理
-function acceptPromise(v) {
-    new Promise((resolve) => resolve(v)).catch(() => {})
-}
-
-
-//toMade, 登記一個剛產出之檔fp(實際產出者之絕對路徑, 不是設定所給之目標): real為其實際位置(取不到為null), name為其檔名
+//toMade, 登記一個剛產出之檔fp(實際產出者之絕對路徑, 不是設定所給之目標): real為其實際位置(取不到為null), name為其檔名之比對鍵(wsemi之foldFileName, 不分大小寫; 整串轉小寫者對希臘字母Σ依其位置得不同結果, 同一檔會被當成兩檔)
 //  須於產出之當下呼叫: 其後之步驟可能搬動或刪除該檔, 清理時已取不到
 export function toMade(fp) {
     let real = fsRealPath(fp)
-    return { real, name: path.basename(real ?? fp).toLowerCase() }
+    return { real, name: foldFileName(path.basename(real ?? fp)) }
 }
 
 
@@ -50,7 +46,7 @@ export function toMade(fp) {
 function genIsMade(mades) {
     return (v) => {
         let real = fsRealPath(v.path)
-        return mades.some((m) => real === null || m.real === null ? m.name === v.name.toLowerCase() : m.real === real)
+        return mades.some((m) => real === null || m.real === null ? m.name === foldFileName(v.name) : m.real === real)
     }
 }
 
@@ -234,7 +230,7 @@ export async function keepFilesCore(fdSrc, dayLimit, opt, inner = {}) {
         if (funParseFileName !== null) {
             fnt = funParseFileName(v.name)
             if (!isestr(fnt)) {
-                acceptPromise(fnt)
+                pm2resolve(() => fnt)() //須同步回傳字串; 誤給非同步函數者, 其Promise無人接住而拒絕時會使宿主行程結束, 故收下其成敗而不等待
             }
         }
         else {

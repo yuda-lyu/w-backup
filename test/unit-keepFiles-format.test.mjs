@@ -314,7 +314,9 @@ describe('unit-keepFiles-format', function() {
                 reject: async() => {
                     throw new Error('boom')
                 },
+                rejectLater: () => new Promise((resolve, reject) => setTimeout(() => reject(new Error('boom')), 5)),
                 resolve: async() => '20200101',
+                number: () => 20200101,
                 thenable: () => ({
                     then() {
                         throw new Error('boom')

@@ -102,6 +102,25 @@ async function linkTo(fd, target, fn) {
 }
 
 
+//patchStat, fn執行期間取得之狀態與實際位置先經chg(狀態或實際位置, 絕對路徑): 可改寫狀態, 或拋錯以呈現讀不到
+async function patchStat(chg, fn) {
+    let reals = { lstatSync: fs.lstatSync, statSync: fs.statSync, realpathSync: fs.realpathSync }
+    let wrap = (f) => (p, ...a) => chg(f(p, ...a), path.resolve(String(p)))
+    Object.assign(fs, { lstatSync: wrap(reals.lstatSync), statSync: wrap(reals.statSync) })
+    let wrapReal = (f) => (p, ...a) => {
+        chg({ dev: 0 }, path.resolve(String(p))) //只供拋錯
+        return f(p, ...a)
+    }
+    fs.realpathSync = Object.assign(wrapReal(reals.realpathSync), { native: wrapReal(reals.realpathSync.native) })
+    try {
+        return await fn()
+    }
+    finally {
+        Object.assign(fs, reals)
+    }
+}
+
+
 describe('unit-folder-target', function() {
     this.timeout(30000)
 
@@ -490,6 +509,96 @@ describe('unit-folder-target', function() {
         assert.equal(r.ok, true, String(r.value))
         assert.deepEqual(logs, ['output success failed: can not locate logFd'])
         assert.deepEqual(listTree(o.fd), ['c.txt', 'src/', 'src/data.txt', 'tar/'])
+    })
+
+    it('RT14 沒有磁碟代號之磁碟區根(以裝置寫法指定, 或掛載於資料夾)同為根目錄: 拒絕清理, 不列舉, 不刪檔(僅Windows; 掛載以替身呈現)', async function() {
+        if (!isWin) {
+            this.skip()
+        }
+        let o = mk('rt14')
+
+        //裝置寫法: 只依寫法即可判定, 不觸及該磁碟區
+        for (let p of ['\\\\?\\GLOBALROOT\\Device\\HarddiskVolume1\\', '\\\\?\\GLOBALROOT\\Device\\HarddiskVolume1', '\\\\?\\BootPartition\\', '\\\\?\\Volume{00000000-0000-0000-0000-000000000000}\\']) {
+            assert.equal(isRootFolder(p), true, p)
+            let r = await guardFs(o.fd, () => withNow(cNow, () => settle(() => backupFolder(o.fdSrc, p, { dayLimit: 30 }))))
+            assert.deepEqual(r, { value: { ok: false, value: msgTar }, out: [] }, p)
+        }
+        assert.equal(isRootFolder('\\\\?\\GLOBALROOT\\Device\\HarddiskVolume1\\a'), false)
+
+        //掛載於資料夾之磁碟區: 該資料夾與其上層不在同一磁碟區
+        let mounted = (fn) => patchStat((st, p) => (p === o.fdTar ? Object.assign(st, { dev: typeof st.dev === 'bigint' ? st.dev + 1n : st.dev + 1 }) : st), () => guardFs(o.fd, () => withNow(cNow, () => settle(fn))))
+        assert.deepEqual(await mounted(() => keepFiles(o.fdTar, 30)), { value: { ok: false, value: msgSrc }, out: [] })
+        assert.deepEqual(await mounted(() => WBackup([{ func: 'keepFiles', src: o.fdTar, dayLimit: 30 }])), { value: { ok: false, value: msgSrc }, out: [] })
+        assert.deepEqual(await mounted(() => backupFolder(o.fdSrc, o.fdTar, { dayLimit: 30 })), { value: { ok: false, value: msgTar }, out: [] })
+        assert.deepEqual(calls, [])
+        assert.deepEqual(fs.readdirSync(o.fdTar), ['20200101.7z'])
+
+        //對照: 掛載處之下之資料夾照常清理
+        let fdSub = path.join(o.fdTar, 'sub')
+        fs.mkdirSync(fdSub)
+        fs.writeFileSync(path.join(fdSub, '20200101.7z'), 'x', 'utf8')
+        let r = await patchStat((st, p) => (p.startsWith(o.fdTar) ? Object.assign(st, { dev: typeof st.dev === 'bigint' ? st.dev + 1n : st.dev + 1 }) : st), () => settle(() => keepFiles(fdSub, 30)))
+        assert.equal(r.ok, true, String(r.value))
+        assert.deepEqual(fs.readdirSync(fdSub), [])
+    })
+
+    it('RT15 讀不到狀態之資料夾: 無從判定是否為根目錄, 仍為拒絕, 不壓縮, 不列舉, 不刪檔', async function() {
+        let o = mk('rt15')
+        for (let code of ['EACCES', 'EPERM', 'EBUSY', 'UNKNOWN']) {
+            let run = async (fn) => {
+                let n = 0
+                let lists = []
+                let readdirSync = fs.readdirSync
+                fs.readdirSync = (p, ...a) => {
+                    lists.push(path.resolve(String(p)))
+                    return readdirSync(p, ...a)
+                }
+                try {
+                    let r = await patchStat((st, p) => {
+                        if (p === o.fdTar) {
+                            n++
+                            throw Object.assign(new Error(code), { code })
+                        }
+                        return st
+                    }, () => withNow(cNow, () => settle(fn)))
+                    assert.ok(n > 0, '替身須確實生效')
+                    assert.deepEqual(lists, [], code)
+                    assert.equal(r.ok, false, code)
+                    return String(r.value?.message ?? r.value)
+                }
+                finally {
+                    fs.readdirSync = readdirSync
+                }
+            }
+            assert.equal(await run(() => keepFiles(o.fdTar, 30)), 'invalid src: must be an existing folder', code)
+            assert.equal(await run(() => WBackup([{ func: 'keepFiles', src: o.fdTar, dayLimit: 30 }])), 'invalid src: must be an existing folder', code)
+            assert.match(await run(() => backupFolder(o.fdSrc, o.fdTar, { dayLimit: 30 })), /^failed to create fdTar/, code)
+            assert.deepEqual(calls, [], code)
+            assert.deepEqual(fs.readdirSync(o.fdTar), ['20200101.7z'], code)
+        }
+    })
+
+    it('RT16 posix之資料夾為根目錄另行掛載之處(bind掛載)者同為根目錄: 拒絕清理, 不列舉不刪除; 其下之資料夾照常清理(以替身呈現)', async function() {
+        let fds = ['/box', '/box/src', '/box/all', '/box/all/bk']
+        let fps = ['/box/all/20200101.7z', '/box/all/bk/20200101.7z']
+        for (let [k, fn, expected] of [
+            ['keepFiles', (p) => keepFiles(p, 30), msgSrc],
+            ['WBackup', (p) => WBackup([{ func: 'keepFiles', src: p, dayLimit: 30 }]), msgSrc],
+            ['backupFolder', (p) => backupFolder('/box/src', p, { dayLimit: 30 }), msgTar],
+        ]) {
+            let run = (p, binds) => withPosix(fds, fps, () => settle(() => fn(p)), {}, binds)
+            let r = await run('/box/all', { '/box/all': '/' })
+            assert.deepEqual(r, { value: { ok: false, value: expected }, listed: [], removed: [], made: [] }, k)
+            assert.deepEqual(calls, [], k)
+
+            //對照: 掛載處之下之資料夾, 與掛載於其上者不是根目錄之資料夾
+            for (let [p, binds] of [['/box/all/bk', { '/box/all': '/' }], ['/box/all', { '/box/all': '/box/src' }]]) {
+                r = await run(p, binds)
+                assert.equal(r.value.ok, true, `${k} ${p}: ${r.value.value}`)
+                assert.deepEqual([r.listed, r.removed], [[p], [`${p}/20200101.7z`]], `${k} ${p}`)
+            }
+            calls = []
+        }
     })
 
 })

@@ -147,7 +147,7 @@ console.log(msg)
 - `dayLimit`須為正整數(數字,或`'30'`一類之十進位數字字串).未給,或給了`0`,負數,小數,`Infinity`,`'30天'`,`'0x10'`等者,以`invalid dayLimit: must be a positive integer`失敗,不刪任何檔案.
 - 不依副檔名篩選:檔名日期逾期者,不論`.zip`,`.7z`或`.docx`皆刪除.步驟給了`fileType`者不生效,回傳清單列出警告(見〈警告〉).
 - `src`為連結(符號連結,junction)者,清理其所指之資料夾,刪除條件相同.
-- `src`不可為磁碟根目錄或網路分享之根(含經連結指到者),以`invalid src: must not be a root folder`失敗,不刪任何檔案;備份請放在子資料夾.
+- `src`不可為磁碟根目錄或網路分享之根(含經連結指到者,以及掛載於資料夾之磁碟區),以`invalid src: must not be a root folder`失敗,不刪任何檔案;備份請放在子資料夾.
 - 副檔名不限(含無副檔名),只去除最後一段:`20200101.tar.gz`不符`YYYYMMDD`;`format`含`.`(如`YYYY.MM.DD`)而檔名無副檔名時,末段會被當成副檔名,該檔不符而保留.
 - `format`預設`YYYYMMDD`,支援之token為`YYYY`,`YY`(視為20YY),`MM`,`DD`,年月日須各出現一次,其餘字元只可為分隔字元(不可含英文字母(含全形),數字(含各種數字字元),`[`,`]`,`/`,`\`),例如`YYYY-MM-DD`,`DD.MM.YYYY`,`YYMMDD`.不支援之`format`會回報`invalid format: ...`,不刪任何檔案.
 - 不符`format`或日期無效(如`20240231`)之檔案不刪除,並列於錯誤訊息`invalid fnt[檔名]`,該步驟因此失敗,其後之步驟不執行.未來日期之檔案保留,不視為錯誤.
@@ -189,7 +189,7 @@ console.log(msg)
 - `invalid src: must be a non-empty string`,`invalid tar: must be a non-empty string`:步驟之`src`或`tar`未給或不是非空字串.
 - `invalid src: must be an existing file`,`invalid src: must be an existing folder`:來源不是檔案,或不是資料夾.
 - `invalid dayLimit: must be a positive integer`,`invalid format: ...`,`invalid opt.format: must be a readable string`:`keepFiles`步驟之參數無效.
-- `invalid src: must not be a root folder`,`invalid fdTar: must not be a root folder`:`keepFiles`之`src`,`backupFolder`之`fdTar`為磁碟根目錄或網路分享之根(含經連結指到者).
+- `invalid src: must not be a root folder`,`invalid fdTar: must not be a root folder`:`keepFiles`之`src`,`backupFolder`之`fdTar`為磁碟根目錄或網路分享之根(含經連結指到者,以及掛載於資料夾之磁碟區).
 - `7-Zip did not report success`:7-Zip已結束而輸出不含成功訊息,視為未完成;其後之步驟不執行,`backupFolder`不清理.已寫出之壓縮檔不刪除,`backupFolder`於同一日再執行時視為已存在而回`skip`,須先查看該檔是否完好.其輸出原文見錯誤日誌之`msg7z`.輸出含成功訊息而另有警告者視為完成.
 - `invalid fpTar: must be a file path`,`invalid fpTar: must not contain a NUL character`,`invalid fpSrc: must be a file path`:`copyFile`之`tar`或`src`指不出檔名(以分隔字元結尾,或末段為`.`或`..`)或`tar`含NUL字元.
 - `input is not a string for path of json file or not an array for settings`:輸入不是非空字串,也不是非空陣列(空字串屬此);設定檔之內容不是非空陣列者同.
@@ -249,6 +249,20 @@ path/to/wb.exe path/to/setting.json
 離開碼(`node src/compile.js`相同):全部步驟完成為`0`,結果清單(含警告)印至stdout;呼叫失敗(執行前檢查不合,任一步驟失敗,或設定檔讀不到、解析失敗)為`1`,失敗訊息印至stderr,內容同函式庫回傳之訊息.未給設定檔路徑者亦為`1`,`invalid file path for settings`印至stderr.
 
 ## Breaking changes
+
+### The cleanup also refuses a volume that has no drive letter
+Applies to the release after 1.0.125.
+
+| Case | Before | After |
+| --- | --- | --- |
+| Windows: `src` of `keepFiles`, or `fdTar` of `backupFolder`, is a folder on which another volume is mounted, such as `D:\mnt\data`, or a link to it | the files at the root of that volume were cleaned up by their dates | rejected with `invalid src: must not be a root folder` or `invalid fdTar: must not be a root folder`; nothing is listed, written or deleted |
+| Windows: the same root written as `\\?\GLOBALROOT\Device\HarddiskVolume3\` | the same | the same |
+| Linux: the folder is another place where `/` itself is mounted (`mount --bind / /mnt/all`) | the files in `/` were cleaned up by their dates | the same |
+| a folder below such a root, such as `D:\mnt\data\backup`; on Linux and macOS also a folder on which any other volume is mounted, such as `/mnt/data` | cleaned up by its dates | no change |
+
+- **What to do**: move the files into a folder below the root of that volume and use that folder. The root of a drive and of a network share were already refused.
+- **A file that was just made is kept in one more case**: when its location on the disk can not be read, it is recognized by its name without regard to case, and now also when the name has the Greek letter `Σ` in another form (`ΑΣ_…` and `ασ_…` are the same file on Windows).
+- **Executable**: `bin/wb.exe` must be rebuilt to get these changes.
 
 ### Paths with `..` after a link, a missing working directory, and the message for a password with a NUL character
 Applies to the release after 1.0.124.
